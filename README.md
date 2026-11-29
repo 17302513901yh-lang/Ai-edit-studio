@@ -197,4 +197,4 @@ node tools/verify-director07-ui.mjs <playwright/index.mjs> <chrome> <new-dir> <a
 
 MIT — see [LICENSE](LICENSE). Issues and pull requests are welcome; run `node --test` before sending one.
 
-[Changelog](CHANGELOG.md) · [Privacy](PRIVACY.md) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Agent guide (NL)](AGENT-GUIDE.md)
+[Changelog](CHANGELOG.md) · [Privacy](PRIVACY.md) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Agent guide (EN)](docs/AGENT-GUIDE.en.md) · [Agent guide (NL)](AGENT-GUIDE.md)
