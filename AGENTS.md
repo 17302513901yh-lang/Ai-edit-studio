@@ -213,4 +213,4 @@ curl -s -X POST http://127.0.0.1:32146/api/agent/tools/studio_timeline \
   -d '{"projectId":"<uuid>"}'
 ```
 
-The Dutch [AGENT-GUIDE.md](AGENT-GUIDE.md) has the full workflow, examples and limits.
+The [English agent guide](docs/AGENT-GUIDE.en.md) is being written section by section; the Dutch [AGENT-GUIDE.md](AGENT-GUIDE.md) (NL) still has the full workflow, examples and limits.
