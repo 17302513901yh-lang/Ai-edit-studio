@@ -11,11 +11,15 @@ Follows AGENT-GUIDE.md as of version 0.12
 ## Connect
 
 Requires: Node 20+, a working FFmpeg/ffprobe installation, and a writable data folder.
-Default data folder: `Documents\AI Edit Studio` on Windows, `~/.ai-edit-studio` for an
-npm install on macOS/Linux, or `.studio-data` next to the app when running from source.
-Set `AI_EDIT_STUDIO_DATA_ROOT` to use another folder. No cloud keys or subscriptions are
-needed; only the optional speech recognition downloads whisper.cpp and a model once, at
-the user's request. `node cli.mjs doctor` checks the runtime.
+Default data folder: the folder you chose in the installer; otherwise `Documents\AI Edit Studio`
+on Windows, and on macOS/Linux `~/.ai-edit-studio` (npm install, or the plugin launcher below)
+or `.studio-data` next to the app (`node cli.mjs` from a source checkout). To choose another
+folder, set `AI_EDIT_STUDIO_DATA_ROOT` for the plugin launcher, or `GAME_TRAILER_STUDIO_DATA_ROOT`
+for `node cli.mjs`, `node mcp.mjs` and `node server.mjs`. No cloud keys or subscriptions are
+needed. Network use happens only when you ask for it ([PRIVACY.md](../PRIVACY.md)): the optional
+speech setup downloads whisper.cpp and a model once, and `studio_music {action:"elevenlabs"}`
+generates music online with your own key, sending only the text prompt and the length to
+ElevenLabs. `node cli.mjs doctor` checks the runtime.
 
 A common MCP configuration (change the absolute path):
 
