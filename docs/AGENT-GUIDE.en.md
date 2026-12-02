@@ -4,7 +4,7 @@ Follows AGENT-GUIDE.md as of version 0.12
 
 > This English guide is written one section per PR and is not complete yet.
 > The sections still missing here are in the Dutch [AGENT-GUIDE.md](../AGENT-GUIDE.md).
-> Planned sections: 1. Connect and times (this page) · 2. Tools and `studio_edit` operations ·
+> Planned sections: 1. Connect and times (this page) · 2. Tools and `studio_edit` operations (this page) ·
 > 3. Review and the full terminal workflow · 4. Frames, captions and sound ·
 > 5. A prompt for your agent, trust rules and limits.
 
@@ -57,3 +57,130 @@ are verified locally with a test client.
 - A clip's `start`/`end`, `sourceTime` and `slip.by` are **source times** (seconds in the original file).
 - `at`, `from`, `to`, `time` (markers) and beats are **edit times** (seconds in the edit).
 - Every clip has a stable `id`. Refer to that: indexes shift after split/move/delete, ids do not.
+
+## Tools
+
+`studio_schema` is the source of truth. Call it first: it returns the current tool names, limits, edit operations, templates and time conventions for this version. The studio exposes the **same 59 tools with the same JSON schemas** through all four agent doors (MCP stdio, the JSON CLI, HTTP/OpenAPI and the plugins) — see `AGENTS.md` for how to connect. Everything below is the output of `node cli.mjs studio schema` on version 0.12.0. Tool names and option names are exact; ask the schema instead of inventing fields.
+
+| Tool | What it does |
+| --- | --- |
+| `studio_schema` | Call first: capabilities, limits, edit operations, templates and time conventions. |
+| `studio_list` | List local projects (read only). |
+| `studio_get` | Current revision, clips, render state and export paths; poll asynchronous jobs here. |
+| `studio_timeline` | Compact readable timeline: clip ids, source/edit in-out, energy, loudness, cuts, captions, beat offset. |
+| `studio_frame` | One real source or finished-export JPEG at a chosen timestamp. |
+| `studio_storyboard` | One contact-sheet JPEG of every shot, numbered with its timeline second. |
+| `studio_review` | Automated quality review: score, hook strength and issues (often with ready fix.operations). |
+| `studio_highlights` | Ranked unused high-energy moments and the current hook score. |
+| `studio_beats` | Tempo and beat times of options.music on the edit timeline. |
+| `studio_create` | Create a project from absolute video paths without copying or modifying them. |
+| `studio_analyze` | Start local scene/motion/audio analysis and replace the proposal (asynchronous). |
+| `studio_plan` | Rebuild the proposal from current options and existing analysis; does not render. |
+| `studio_edit` | PREFERRED way to change an edit: an atomic batch of operations with a revision guard. |
+| `studio_silence` | Read-only silence-cut proposal from measured RMS levels; does not save. |
+| `studio_update` | Merge options or replace the whole clip list, with a revision guard. |
+| `studio_history` | Revision history with author and summary (read only). |
+| `studio_diff` | What changed between two revisions: clips and option keys. |
+| `studio_restore` | Non-destructive undo: a new revision equal to an earlier one. |
+| `studio_style` | Named styles shared by editor and agents (list / save / apply). |
+| `studio_captions_import` | Import a local SRT or WebVTT file as source-timed captions. |
+| `studio_doctor` | Runtime health: FFmpeg, encoder, storage and data root (read only). |
+| `studio_duplicate` | Copy a project without its exports (A/B versions, a vertical cut, a sandbox). |
+| `studio_auto_edit` | DIRECTOR MODE: raw footage to a finished edit in one call (asynchronous). |
+| `studio_transcribe` | Local speech recognition to a word-level transcript (asynchronous; optional engine). |
+| `studio_transcript` | Read or import a transcript (SRT/VTT/whisper JSON, or a words array). |
+| `studio_text_edit` | Edit video by editing text: remove words, fillers and pauses, or assemble a paper edit. |
+| `studio_reframe` | Smart crop for vertical/square/feed, following measured motion. |
+| `studio_publish_pack` | Local thumbnails, covers, SRT/VTT, chapters and title/description drafts; never uploads. |
+| `studio_brand` | Brand kits (logo, colours, fonts, intro/outro, CTA) shared by editor and agents. |
+| `studio_find_clips` | Long video to ranked self-contained short clips; optionally create a project per clip. |
+| `studio_qc` | Quality control of a finished render: loudness, true peak, black/frozen frames, duration. |
+| `studio_wait` | Long-poll until the project is idle or a revision is reached. |
+| `studio_queue` | Render/auto-edit queue across projects: list waiting jobs or cancel one. |
+| `studio_recipe` | Multi-step workflows run by the engine (list / run / status / save). |
+| `studio_freeze` | Grab a frame, add it as a still source and insert it for a number of seconds. |
+| `studio_render_range` | Render only a timeline range; long full renders reuse cached segments. |
+| `studio_fit_duration` | Fit the edit to a target length in one revision, protecting hook and finale. |
+| `studio_sections` | Chapters/blocks for long edits: list, suggest, add, move, set, delete. |
+| `studio_search` | Search a long project: transcript, labels, markers, on-screen texts, captions, strong moments. |
+| `studio_assemble` | Script to rough cut: fuzzy-match each line to the transcript and build the timeline. |
+| `studio_sync` | Audio-sync all recordings to a reference by cross-correlating their sound. |
+| `studio_multicam` | Multicam edit of a talk: cut to whoever is speaking, one continuous audio track. |
+| `studio_export_timeline` | Export EDL, FCPXML, OTIO, CSV, chapters, SRT or VTT for another NLE. |
+| `studio_comments` | Review notes pinned to a shot: list, add, resolve, reopen, delete. |
+| `studio_proxies` | Lightweight H.264 proxy copies for smooth playback of heavy footage. |
+| `studio_lut` | 3D LUT looks on the whole edit: list, import, apply, remove, preview. |
+| `studio_color_match` | Measure and correct every shot's colour, or match a reference shot. |
+| `studio_stabilize` | Stabilise shaky shots (two-pass vid.stab, measured locally). |
+| `studio_music_fit` | Fit music to the edit length by removing whole bars, keeping its real ending. |
+| `studio_audio_repair` | Measure and apply hum, declick, declip, denoise and shot level matching. |
+| `studio_sfx` | Locally synthesised sound effects: auto-place, add, remove, list, clear. |
+| `studio_auto_zoom` | Talking-head zoom changes on emphasis (punch cuts or a slow push). |
+| `studio_auto_broll` | Talking-head B-roll cutaways matched to spoken words or calm stretches. |
+| `studio_batch` | Run one tool over up to 50 projects (a LUT, brand, music fit, preview renders). |
+| `studio_compare` | Two renders side by side in sync as a new export (A/B check). |
+| `studio_apply` | STORY: build a whole short from one aes.story/1 JSON document. |
+| `studio_guide` | Read-only reference for the story format and other build topics. |
+| `studio_music` | Compose an original local track, use your own file, or generate online with your own key. |
+| `studio_render` | Start export from the saved revision; formats are separate renders, never uploads. |
+
+Changing an existing edit needs its current `revision` (from `studio_get`). Use only fields listed by `studio_schema`: no raw FFmpeg commands and no invented source paths inside clips. Clips are non-overlapping intervals of the original source; changing their speed changes the output duration. The finale is the last usable source period after trims, not a semantically detected landing — check that the chosen interval really is the one you want.
+
+### Edit operations (`studio_edit`)
+
+All operations in one request are applied together or refused together. An error names the failing operation (for example `Operation 2 (trim): ...`). `dryRun: true` returns the diff, the review score and the resulting timeline without saving anything. Reference clips by their stable `id`: ids survive reordering, indices do not. There are 26 operations in version 0.12.0;
+the shapes below are the `operations` map from `studio_schema`.
+
+| Operation | Shape |
+| --- | --- |
+| `split` | `{op:"split", at:<timeline s>} or {op:"split", clip, sourceTime}` |
+| `delete` | `{op:"delete", clip} or {op:"delete", clips:[...]} — ripple delete, the timeline closes the gap` |
+| `delete_range` | `{op:"delete_range", from:<timeline s>, to:<timeline s>} — remove a span across clips` |
+| `remove_ranges` | `{op:"remove_ranges", sourceIndex, ranges:[{start,end}] (SOURCE s), smooth?:true} — cut these source ranges out of every clip of that source (text-based editing); smooth adds a 0.12 s dissolve on each new cut` |
+| `speed_ranges` | `{op:"speed_ranges", sourceIndex, ranges:[{start,end}] (SOURCE s), speed?:2} — speed these source ranges up (1.05–2×, pitch kept) instead of cutting them: pauses, dead air, walking shots` |
+| `move` | `{op:"move", clip, to:<new index>}` |
+| `swap` | `{op:"swap", a, b}` |
+| `move_block` | `{op:"move_block", clips:[ids], before?:<clip id>\|null} — move several shots (kept in order) before another shot, or to the end (null). Use studio_sections to move whole chapters.` |
+| `trim` | `{op:"trim", clip, start?, end?} absolute SOURCE seconds, or startDelta/endDelta, or duration (timeline s)` |
+| `trim_to` | `{op:"trim_to", at:<timeline s>, side:"start"\|"end"} — ripple trim the clip under the playhead to it` |
+| `slip` | `{op:"slip", clip, by:<source s>} — same length, different footage` |
+| `insert` | `{op:"insert", sourceIndex, start, end, index?\|at?} — at splits the clip under that timeline time` |
+| `set` | `{op:"set", clip\|clips\|clip:"all", speed?, gain?, framing?, zoom?, zoomEnd? (Ken Burns: animate zoom→zoomEnd over the clip), focusX?, focusY?, focusXEnd?, focusYEnd? (pan: the crop moves from focus to focusEnd over the clip), mirror?, label?, stabilize? (0–1, vid.stab), audioShift? (J/L cut: −0.5 = this shot's sound starts 0.5 s early, +0.5 = previous sound carries on), transition?, transitionSeconds?, brightness?, contrast?, saturation?, temperature?, sharpen?, denoise?} — transition is INTO the clip (fade=dissolve, fadeblack, fadewhite, wipeleft/right, slideleft/right, circleopen, smoothleft, pixelize, radial); it overlaps the previous clip and shortens the edit` |
+| `replace` | `{op:"replace", clips:[clip objects]} — whole edit` |
+| `beat_sync` | `{op:"beat_sync", every?:1\|2\|4, maxShift?:0.35, mode?:"nearest"\|"shorten"} — move cuts onto music beats (needs options.music)` |
+| `set_options` | `{op:"set_options", options:{...}} — merged with saved options` |
+| `add_marker` | `{op:"add_marker", time, label?, color?}` |
+| `remove_marker` | `{op:"remove_marker", index}` |
+| `punch_in` | `{op:"punch_in", clip\|clips\|"all", seconds?:2 \| times?:[timeline s] \| (beats), every?:2, zoom?:1.15, focusX?, focusY?} — jump-zoom style: split at beats, every N s or given times, and alternate a tighter crop` |
+| `speed_ramp` | `{op:"speed_ramp", clip, from:1, to:0.5, steps:4} — stepped speed ramp (the shot is split into steps with interpolated speed)` |
+| `add_overlay` | `{op:"add_overlay", sourceIndex, start, end (SOURCE s), at (TIMELINE s), mode:"full"\|"pip", position?:"top-right"\|…, size?:0.32, gain?:0, fade?} — B-roll cutaway over the edit (main sound continues) or picture-in-picture` |
+| `update_overlay` | `{op:"update_overlay", index, ...fields}` |
+| `remove_overlay` | `{op:"remove_overlay", index}` |
+| `add_text` | `{op:"add_text", start, end?, text, style?:"title"\|"lower"\|"big"\|"note"\|"callout", position?:"center"\|"low"\|"high"\|"left-low"\|"left-high"} — on-screen text in TIMELINE seconds (title cards, lower thirds); not captions` |
+| `update_text` | `{op:"update_text", index, ...fields}` |
+| `remove_text` | `{op:"remove_text", index}` |
+
+Example — put the strongest moment first, label it, cut on the beat, set captions:
+
+```json
+{
+  "projectId": "<uuid from studio_list>",
+  "revision": 7,
+  "summary": "Hook first + beat-sync",
+  "operations": [
+    { "op": "move", "clip": "c4f2k09ab", "to": 0 },
+    { "op": "set", "clip": "c4f2k09ab", "label": "hook" },
+    { "op": "beat_sync", "every": 2 },
+    { "op": "set_options", "options": { "captionStyle": "bold", "captionPosition": "middle" } }
+  ]
+}
+```
+
+The two commands used to write this section can be run directly:
+
+```sh
+node cli.mjs studio schema
+node cli.mjs studio edit --help
+```
+
+To send the example, save it as `edit.json` and run `node cli.mjs studio edit --request edit.json --dry-run true` against a real project (the `projectId` and `revision` come from `studio_list` / `studio_get`). Keep the JSON field names in the file (`projectId`, `revision`, `operations`); on the command line the same arguments are `--project-id`, `--revision`, `--operations` and `--dry-run <true|false>`. `--request` reads a file (or `-` for stdin) and flags override it. The `?` in a shape means the field is optional; `SOURCE s` and `<timeline s>` are the two time bases described under [Times: source versus edit](#times-source-versus-edit).
