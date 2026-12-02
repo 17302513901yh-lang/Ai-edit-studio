@@ -5,7 +5,7 @@ Follows AGENT-GUIDE.md as of version 0.12
 > This English guide is written one section per PR and is not complete yet.
 > The sections still missing here are in the Dutch [AGENT-GUIDE.md](../AGENT-GUIDE.md).
 > Planned sections: 1. Connect and times (this page) · 2. Tools and `studio_edit` operations (this page) ·
-> 3. Review and the full terminal workflow · 4. Frames, captions and sound ·
+> 3. Review and the full terminal workflow (this page) · 4. Frames, captions and sound ·
 > 5. A prompt for your agent, trust rules and limits.
 
 ## Connect
@@ -184,3 +184,64 @@ node cli.mjs studio edit --help
 ```
 
 To send the example, save it as `edit.json` and run `node cli.mjs studio edit --request edit.json --dry-run true` against a real project (the `projectId` and `revision` come from `studio_list` / `studio_get`). Keep the JSON field names in the file (`projectId`, `revision`, `operations`); on the command line the same arguments are `--project-id`, `--revision`, `--operations` and `--dry-run <true|false>`. `--request` reads a file (or `-` for stdin) and flags override it. The `?` in a shape means the field is optional; `SOURCE s` and `<timeline s>` are the two time bases described under [Times: source versus edit](#times-source-versus-edit).
+
+### Look, check, improve
+
+1. Use `studio_timeline` to read the edit and `studio_storyboard` to see its shots on a contact sheet.
+2. Use `studio_highlights` to find unused moments ranked by motion, loudness and cuts. To add one, pass its source times to the `insert` operation in `studio_edit`.
+3. Run `studio_review` for the score, hook and reported problems. When an issue includes `fix.operations`, pass those operations to `studio_edit` if the fix fits your brief.
+4. Render with `studio_render` and `preview: true`. Pass the preview's export ID to `studio_storyboard` to inspect the framing, look and captions in the actual render.
+5. Use `studio_diff` to compare revisions. `studio_restore` copies an earlier edit into a new revision and keeps the revision history.
+
+## Full terminal workflow
+
+Save this as `create.json`. Replace the input with the absolute path to a local clip at least eight seconds long.
+
+```json
+{
+  "name": "Creator teaser",
+  "inputs": ["D:/Captures/video.mp4"],
+  "options": {
+    "title": "My story",
+    "endTitle": "Watch more",
+    "style": "flight",
+    "duration": 10
+  }
+}
+```
+
+From the repository root, create the project. Replace `PROJECT_ID` and `CREATE_REVISION` with `project.id` and `project.revision` from the response.
+
+```sh
+node cli.mjs studio create --request create.json
+node cli.mjs studio analyze --project-id PROJECT_ID --revision CREATE_REVISION --wait
+node cli.mjs studio get --project-id PROJECT_ID
+```
+
+Save this as `edit.json`. Use the project ID and the revision returned by `get`. The `clips` array replaces the current edit. Set `start` and `end` in source seconds within the actual clip length.
+
+```json
+{
+  "projectId": "PROJECT_ID",
+  "revision": 2,
+  "options": { "fadeOut": 0 },
+  "clips": [
+    { "sourceIndex": 0, "start": 1, "end": 4, "speed": 1, "gain": 1 },
+    { "sourceIndex": 0, "start": 5, "end": 8, "speed": 1, "gain": 0.7 }
+  ]
+}
+```
+
+Save the edit with `update`. Use the revision returned by `update` as `CURRENT_REVISION`. Find `PREVIEW_EXPORT_ID` in `project.exports` on the preview render response.
+
+```sh
+node cli.mjs studio update --request edit.json
+node cli.mjs studio render --project-id PROJECT_ID --revision CURRENT_REVISION --preview --wait
+node cli.mjs studio storyboard --project-id PROJECT_ID --export-id PREVIEW_EXPORT_ID
+node cli.mjs studio render --project-id PROJECT_ID --revision CURRENT_REVISION --formats landscape,vertical,whatsapp --wait
+node cli.mjs studio get --project-id PROJECT_ID
+```
+
+`--wait` polls for up to 30 minutes. If it reports `WAIT_TIMEOUT`, the daemon keeps working. Poll `studio get` to see its state. `analyzing`, `rendering` and `previewing` are in progress. `ready` means the operation completed. `failed` and `interrupted` report an unsuccessful operation. Read the completed MP4 paths from `project.exports`.
+
+`--request` reads JSON from a file. Use `--request -` to read it from stdin.
