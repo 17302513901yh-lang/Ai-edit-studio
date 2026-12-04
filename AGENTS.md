@@ -137,8 +137,9 @@ studio_wait  {projectId}
 studio_watch {projectId, action:"report", image:true}               → passes, fixed, remaining, before/after sheet, undo
 ```
 
-Safe fixes are applied without asking; creative ones (delete or move a shot, a fade) only with `apply:"all"`. One
-revision per pass, a pass that lowers the score is taken back, `dryRun:true` shows the plan. Guide: [docs/WATCH.md](docs/WATCH.md).
+Safe fixes are applied without asking; creative ones (delete, move or trim a shot, snap the cuts to the beat, a fade,
+a silence cut under a voice-over) only with `apply:"all"`. One revision per pass, a pass that lowers the score is
+taken back, `dryRun:true` shows the plan. Needs a running Studio 0.14 or later. Guide: [docs/WATCH.md](docs/WATCH.md).
 
 ## Fastest path (Director mode)
 

@@ -98,6 +98,11 @@ export function renderWatch() {
     if (r.remaining.length) { const list = el('ol', 'issues'); list.id = 'watch-issues'; list.replaceChildren(...r.remaining.slice(0, 20).map(issueItem)); nodes.push(el('p', 'help', t('Left for you to judge:')), list); }
     if (r.revisionAfter !== r.revisionBefore) nodes.push(el('p', 'help', t('Every pass is a step in History; restore revision {n} to undo the whole loop.', { n: r.revisionBefore })));
   } else if (p.watch?.status === 'done' && p.watch.summary) nodes.push(el('p', 'muted', p.watch.summary));
+  else if (['failed', 'interrupted'].includes(p.watch?.status)) {
+    // a loop that stopped half way: say so, and how to undo the passes it already applied
+    nodes.push(el('p', 'help', p.watch.status === 'failed' ? t('The finish loop failed: {e}', { e: p.watch.error ?? '' }) : t('The finish loop was cut off by a restart.')));
+    if (p.watch.undo) nodes.push(el('p', 'help', t('The passes it applied are steps in History; restore revision {n} to undo them.', { n: p.watch.revisionBefore })));
+  }
   root.replaceChildren(...nodes);
 }
 

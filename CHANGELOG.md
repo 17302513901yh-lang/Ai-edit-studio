@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 — watch and fix: studio_watch (68 tools)
 
 - **`studio_watch` watches and listens to the finished render and repairs what it finds (68 tools).** An agent cannot
   see or hear its own result, so it ships white titles on white walls, text under the app's buttons, dead air and
@@ -21,6 +21,11 @@
   is taken back, a fix is never tried twice, and the loop ends with the final render, a before/after contact sheet
   and the `studio_restore` call that undoes it. `dryRun:true` shows the plan. Also `node cli.mjs studio watch …`, the
   **Watch the render** panel in the editor's Check tab and the guide [docs/WATCH.md](docs/WATCH.md).
+
+  `auto:"safe"` never snaps the cuts to the beat and never trims a shot except to move a cut out of a word or to let
+  the last sentence finish; a dead-air cut is creative when a voice-over is on the timeline or another shot plays the
+  same footage. A loop that a restart cut off reports `status:"interrupted"` with its `undo`. `studio_watch` needs a
+  running Studio 0.14 or later (older ones answer `RESTART_REQUIRED`).
 
 ## 0.13.0 — retakes, censor, split screen, green screen and a ship gate (67 tools)
 

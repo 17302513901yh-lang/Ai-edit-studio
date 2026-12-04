@@ -18,11 +18,11 @@ finding is a measurement with a time, and every fix is a list of ordinary `studi
 | `TEXT_OUT_OF_FRAME` | The letters run to the edge of the picture | The lower-third style when that fits |
 | `TEXT_TOO_BRIEF` | Less time on screen than the text needs (about 20 characters per second) | A later end time |
 | `CAPTIONS_LOW_CONTRAST`, `CAPTIONS_IN_UI_ZONE`, `CAPTIONS_OUT_OF_FRAME` | The same for captions, on a sample of up to six cues and the longest line; static captions through drawtext, animated ones through libass | `captionStyle:"box"`, another `captionPosition` |
-| `DEAD_AIR` | The level of the finished mix in 20 ms steps: 1.5 s or more below −45 dBFS (or 30 dB under the programme's own level), outside the fades | Cut the silence out and keep 0.2 s on each side (`remove_ranges`, in source seconds) |
+| `DEAD_AIR` | The level of the finished mix in 20 ms steps: 1.5 s or more below −45 dBFS (or 30 dB under the level of the parts that sound), outside the fades | Cut the silence out and keep 0.2 s on each side (`remove_ranges`, in source seconds) |
 | `ABRUPT_END` | The sound holds its level through the whole last tenth of a second and there is no fade-out | A 0.4 s fade-out (creative: not applied unless you ask) |
 | `CUT_MID_WORD` | With a transcript: a shot starts or ends inside a spoken word | Move the cut to just before or after the word |
 | `ENDS_MID_SENTENCE` | With a transcript: the last shot ends before the sentence does | Extend the shot to the end of the sentence, when that is at most 4 s away |
-| `NO_SOUND`, `MOSTLY_SILENT` | The render has no audible sound, or more than 80 % of it is silent | none |
+| `NO_SOUND`, `MOSTLY_SILENT` | The render has less than half a second of sound above −60 dBFS, or more than 80 % of it is silent (the `QC_SILENCE` list then keeps the times) | none |
 
 All issues of `studio_check` are in the same answer (review, loudness, true peak, black or frozen picture,
 length, platform rules), and the score and grade (AAA to C) count both.
@@ -38,8 +38,10 @@ It watches the newest render of the current revision (or `exportId`) and answers
 `severity`, `code`, `time` (timeline seconds), `message`, `measured` and, where one exists, `fix` with `label`,
 `operations` and `auto`:
 
-- `auto:"safe"`: nothing is removed but measured silence and nothing is reordered. The finish loop applies it.
-- `auto:"creative"`: it deletes or moves a shot, or changes the look. Only with `apply:"all"`.
+- `auto:"safe"`: nothing is removed but measured silence, nothing is reordered and no cut moves except one out of a
+  spoken word (or a last shot that lets its sentence finish). The finish loop applies it.
+- `auto:"creative"`: it deletes, moves or trims a shot for another reason (black frames), snaps the cuts to the beat,
+  adds a fade, or cuts silence that something else depends on (see the limits below). Only with `apply:"all"`.
 
 `offset` and `limit` page the issues (40 per page, at most 100).
 
@@ -59,13 +61,20 @@ The loop is one job:
 3. Render a draft again and watch again. If the score went down or an error appeared, the pass is taken back
    (as a new revision) and the loop stops.
 4. Repeat until nothing fixable is left or `maxPasses` (default 3, at most 5) is reached. A fix is never tried twice.
-5. Render the final `format` (default: the platform's shape, 1080 wide or high; `final:false` skips it), watch it,
-   and make a before/after contact sheet: the same moments from the first draft and the last render.
+5. Render the final `format` (default: the platform's shape, 1080 wide or high, WhatsApp 1280×720; without a platform
+   or for a 16:9 one, the project's `masterFormat`, as `studio_render` makes it; `final:false` skips it), watch it,
+   and make a before/after contact sheet: the same moments from the first draft and the last render (followed through
+   every cut and trim of every pass, past a brand intro).
 
 `action:"report"` returns `before`, `after`, `passes` (what each pass applied and skipped), `fixed`, `resolved`,
 `remaining` (with their fixes, for you to judge), the final `file`, `proof.file` (the JPEG; `image:true` returns it
-inline) and `undo` (the `studio_restore` call that puts the edit back as it was before the loop).
+inline, over MCP as an image) and `undo` (the `studio_restore` call that puts the edit back as it was before the loop).
+`status` is `running`, `done`, `failed` or `interrupted` (the Studio restarted while the loop ran); a failed or
+interrupted loop also gives `undo` when its passes changed the edit.
 `dryRun:true` returns the plan (format, passes, number of renders) and changes nothing.
+
+The loop needs a running Studio 0.14 or later: an older one answers `RESTART_REQUIRED`. Over MCP, `action:"fix"`
+waits its turn behind earlier changes like every other change; watching and reporting run side by side.
 
 Options: `apply:"safe"` (default) or `"all"`, `maxPasses`, `format` (any export format), `final`, `platform`.
 
@@ -106,7 +115,10 @@ after   AAA 96  none of the six left; what remains are tips (sources not analyse
   their buttons. They are only applied to 9:16 renders.
 - Cuts in words and sentence endings need a transcript (`studio_transcribe` or an imported one) with punctuation.
 - A cut for dead air moves the picture that follows. Texts, markers, effects and layers keep their timeline
-  times, so when one of them lies after the silence the cut is marked creative and left to you.
+  times, so when one of them lies after the silence the cut is marked creative and left to you. A voice-over
+  (`narration`) runs on the timeline to the end of the edit, so with a voice-over every dead-air cut is creative.
+  The cut removes the source range from every shot that plays it: when another shot plays the same footage, the cut
+  is creative too.
 - Sound that is clipped cannot occur in a render (the master limiter holds it at −1.5 dBFS); distortion that is
   already in a recording is a matter for `studio_audio_repair`.
 - Each pass is a render. On a long edit use `maxPasses:1` first, or `final:false` and render the formats yourself.

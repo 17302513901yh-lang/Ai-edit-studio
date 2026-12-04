@@ -1,4 +1,4 @@
-# AI Edit Studio — agent- en vibe-editinterface — Director 0.13
+# AI Edit Studio — agent- en vibe-editinterface — Director 0.14
 
 > **Nieuw: `studio_watch` (kijken en herstellen).** Meet in de render zelf waar tekst en ondertitels staan, hun
 > contrast, de knoppenzones van TikTok/Reels/Shorts, stiltes en sneden midden in een woord; `action:"fix"` past de

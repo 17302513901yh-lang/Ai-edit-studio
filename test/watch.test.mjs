@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aes-watch-'));
 process.env.GAME_TRAILER_STUDIO_DATA_ROOT = root;
@@ -12,7 +13,7 @@ process.env.GAME_TRAILER_STUDIO_ALLOW_CUSTOM_DRIVE = '1';
 process.env.GAME_TRAILER_STUDIO_SOFTWARE = '1';
 const watch = await import('../src/watch.mjs');
 const { gradeOf } = await import('../src/pro.mjs');
-const { applyOperations } = await import('../public/edit-ops.js');
+const { applyOperations, layout } = await import('../public/edit-ops.js');
 const { agentTools, callAgentTool, compactProject, TOOL_PROFILES, validateArguments, fullInputSchema } = await import('../src/agent-tools.mjs');
 const { apiTimeoutMs } = await import('../cli.mjs');
 const { findFfmpegTools } = await import('../src/ffmpeg.mjs');
@@ -89,6 +90,72 @@ test('sound: dead air is measured against the programme level, the fades are lef
   assert.deepEqual(watch.soundIssues(watch.listen({ window: 0.02, db: new Float32Array(0) }, { duration: 10 }), { duration: 10 }).map(i => i.code), ['NO_SOUND']);
 });
 
+test('sound: a mostly silent render still has sound; its level is judged from the windows that sound', () => {
+  // 4 s of speech and 16 s of digital silence: the silence is dead air, not "no sound"
+  const sparse = watch.listen(envelope(20, t => (t >= 2 && t < 6 ? -20 : -120)), { duration: 20 });
+  assert.deepEqual([sparse.hasSound, sparse.programLevel, sparse.threshold, sparse.silentShare], [true, -20, -50, 0.8]);
+  assert.deepEqual(sparse.deadAir.map(d => [d.start, d.end]), [[0, 2], [6, 20]]);
+  assert.deepEqual(watch.soundIssues(sparse, { duration: 20 }).map(i => i.code), ['DEAD_AIR', 'DEAD_AIR']);
+  // over a noise floor it is the same
+  assert.equal(watch.listen(envelope(20, t => (t >= 2 && t < 6 ? -20 : -70)), { duration: 20 }).hasSound, true);
+  // 2 s of sound in 20 s is mostly silent (the note the old percentile could never reach); a blip is no sound
+  assert.deepEqual(watch.soundIssues(watch.listen(envelope(20, t => (t >= 2 && t < 4 ? -20 : -120)), { duration: 20 }), { duration: 20 }).map(i => i.code), ['MOSTLY_SILENT']);
+  assert.deepEqual(watch.soundIssues(watch.listen(envelope(20, t => (t >= 2 && t < 2.2 ? -20 : -120)), { duration: 20 }), { duration: 20 }).map(i => i.code), ['NO_SOUND']);
+  // half sound, half silence is unchanged
+  const half = watch.listen(envelope(20, t => (t < 10 ? -20 : -120)), { duration: 20 });
+  assert.deepEqual([half.programLevel, half.silentShare], [-20, 0.5]);
+});
+
+test('sound: a dead-air cut is not safe under a voice-over or when another shot plays the same footage', () => {
+  const heard = watch.listen(envelope(20, t => (t >= 6 && t < 9 ? -90 : -18)), { duration: 20, fadeOut: 1 });
+  // a voice-over runs on the timeline to the end of the edit: any cut slides the picture against it
+  const voiced = watch.soundIssues(heard, { duration: 20, anchoredAfter: watch.anchorsOf({ narration: 'C:\\vo.wav', narrationStart: 12 }) });
+  assert.equal(watch.fixKind(voiced[0]), 'creative'); assert.match(voiced[0].fix.label, /voice-over/);
+  assert.equal(watch.fixKind(watch.soundIssues(heard, { duration: 20, anchoredAfter: watch.anchorsOf({}) })[0]), 'safe');
+  assert.equal(watch.fixKind(watch.soundIssues(heard, { duration: 20, anchoredAfter: watch.anchorsOf({ texts: [{ start: 15, end: 16, text: 'x' }] }) })[0]), 'creative');
+  assert.equal(watch.fixKind(watch.soundIssues(heard, { duration: 20, anchoredAfter: watch.anchorsOf({ texts: [{ start: 2, end: 3, text: 'x' }] }) })[0]), 'safe');
+  // remove_ranges cuts the source range out of every shot that plays it
+  const rows = layout([clip('a', 0, 4, { gain: 0 }), { id: 'b', sourceIndex: 1, start: 0, end: 4 }, clip('c', 0, 4)]);
+  const reused = watch.deadAirCut(rows, { from: 0.2, to: 3.8 });
+  assert.deepEqual(reused, { operations: [{ op: 'remove_ranges', sourceIndex: 0, ranges: [{ start: 0.2, end: 3.8 }] }], shared: true });
+  const own = watch.deadAirCut(layout([clip('a', 0, 4), { id: 'b', sourceIndex: 1, start: 2, end: 8, speed: 2 }, clip('c', 5, 9)]), { from: 4.5, to: 6.5 });
+  assert.deepEqual(own, { operations: [{ op: 'remove_ranges', sourceIndex: 1, ranges: [{ start: 3, end: 7 }] }], shared: false });
+});
+
+test('times: fixes measured in a render with a brand intro go back to timeline seconds', () => {
+  const brief = { severity: 'tip', code: 'TEXT_TOO_BRIEF', time: 3, text: 0, fix: { label: 'Keep it up', operations: [{ op: 'update_text', index: 0, end: 5.3 }] } };
+  const back = watch.toTimeline(brief, 2);
+  assert.equal(back.time, 1); assert.deepEqual(back.fix.operations, [{ op: 'update_text', index: 0, end: 3.3 }]);
+  assert.deepEqual(brief.fix.operations, [{ op: 'update_text', index: 0, end: 5.3 }], 'the measured issue is not changed in place');
+  // positions, styles, options and trims (source seconds) carry no timeline time
+  const moved = { code: 'TEXT_LOW_CONTRAST', time: 4.5, fix: { operations: [{ op: 'update_text', index: 1, position: 'low' }, { op: 'set_options', options: { captionStyle: 'box' } }, { op: 'trim', clip: 'a', end: 7 }] } };
+  assert.deepEqual(watch.toTimeline(moved, 2).fix.operations, moved.fix.operations);
+  assert.deepEqual(watch.toTimeline({ code: 'X', time: 1, fix: { operations: [{ op: 'delete_range', from: 2.5, to: 4 }] } }, 2), { code: 'X', time: 0, fix: { operations: [{ op: 'delete_range', from: 0.5, to: 2 }] } });
+  assert.equal(watch.toTimeline(brief, 0), brief);
+});
+
+test('times: the before/after sheet follows each moment through the cuts and trims of every pass, past the intro', () => {
+  // first version: a 0–4, b 10–16; pass 1 trims a to 5 and cuts 12–14 out of b; pass 2 is measured on that version
+  const v1 = layout([clip('a', 0, 4), clip('b', 10, 16)]);
+  const v2 = layout([clip('a', 0, 5), clip('b1', 10, 12), clip('b2', 14, 16)]);
+  const v3 = layout([clip('a', 0, 5), clip('b1', 10, 12), clip('b2', 14.5, 16)]);
+  assert.equal(watch.mapTime(9, v1, v2), 8); // source 15 s: 4 + 5 in the first version, 5 + 2 + 1 in the second
+  assert.equal(watch.mapTime(6.5, v1, v2), null, 'a moment that was cut out is not played any more');
+  assert.equal(watch.mapTime(8, v2, v1), 9);
+  const times = watch.proofTimes({
+    marks: [{ time: 4, rows: v1 }, { time: 6.2, rows: v1 }, { time: 8.5, rows: v2 }],
+    first: { rows: v1, intro: 3, fileDuration: 13 }, last: { rows: v3, intro: 3, fileDuration: 11.5 } });
+  // pass 1 marks: the end of shot a (4 s, still 4 s in after the trim) and dead air at 6.2 (source 12.2, cut out: placed in proportion)
+  // pass 2 mark at 8.5 in v2 = source 15.5 → 9.5 in the first version, 8.0 in the last; every time 3 s of intro later in both files
+  assert.deepEqual(times.map(t => t.before), [7.05, 9.25, 12.55]);
+  assert.deepEqual(times.map(t => t.after), [7.05, 8.32, 11.05]);
+  for (const t of times) assert.ok(t.after <= 11.4 && t.before <= 12.9, 'inside both files');
+  // without two marks: four moments spread over the first version, followed into the last one
+  const spread4 = watch.proofTimes({ marks: [], first: { rows: v1, intro: 0 }, last: { rows: v2, intro: 1 } });
+  assert.deepEqual(spread4.map(t => t.before), [1.3, 3.8, 6.3, 8.8]);
+  assert.deepEqual(spread4.map(t => t.after), [2.3, 4.8, 6.675, 8.8]); // 6.25 s was cut out: its place is estimated in proportion
+});
+
 test('picture: interface zones apply to 9:16 only, and name the edge a box runs into', () => {
   assert.equal(watch.safeZone('tiktok', 1920, 1080), null);
   assert.equal(watch.safeZone('youtube', 1080, 1920), null);
@@ -139,12 +206,17 @@ test('fixes: safe and creative, never the same fix twice, in an order that keeps
     { severity: 'tip', code: 'NO_TEXT', intended: true, fix: { operations: [{ op: 'set_options', options: { title: 'x' } }] } },
     { severity: 'error', code: 'PLATFORM_TOO_LONG', fix: { tool: 'studio_fit_duration' } },
     { severity: 'tip', code: 'SOMETHING', fix: { operations: [{ op: 'delete_range', from: 1, to: 2 }] } },
+    // re-timing every cut or trimming footage for a reason other than speech is not "safe"
+    { severity: 'tip', code: 'OFF_BEAT', fix: { label: 'Snap cuts to beat', operations: [{ op: 'beat_sync' }] } },
+    { severity: 'warning', code: 'BLACK_FRAMES', fix: { label: 'Trim black start', operations: [{ op: 'trim', clip: 'b', start: 1.2 }] } },
+    { severity: 'tip', code: 'SOMETHING', fix: { operations: [{ op: 'trim', clip: 'b', end: 3 }] } },
+    { severity: 'warning', code: 'ENDS_MID_SENTENCE', fix: { operations: [{ op: 'trim', clip: 'b', end: 9 }] } },
   ];
-  assert.deepEqual(issues.map(watch.fixKind), ['safe', 'safe', 'safe', 'safe', 'safe', 'safe', 'creative', 'creative', 'creative', null, null, 'creative']);
+  assert.deepEqual(issues.map(watch.fixKind), ['safe', 'safe', 'safe', 'safe', 'safe', 'safe', 'creative', 'creative', 'creative', null, null, 'creative', 'creative', 'creative', 'creative', 'safe']);
   const safe = watch.planFixes(issues);
   assert.deepEqual(safe.map(f => [f.code, f.operations[0].op, f.operations[0].index ?? f.operations[0].from ?? null]),
-    [['TEXT_LOW_CONTRAST', 'update_text', 0], ['TEXT_AFTER_END', 'remove_text', 3], ['TEXT_AFTER_END', 'remove_text', 1], ['CUT_MID_WORD', 'trim', null], ['DEAD_AIR', 'delete_range', 12], ['DEAD_AIR', 'delete_range', 4]]);
-  assert.equal(watch.planFixes(issues, { apply: 'all' }).length, 10);
+    [['TEXT_LOW_CONTRAST', 'update_text', 0], ['TEXT_AFTER_END', 'remove_text', 3], ['TEXT_AFTER_END', 'remove_text', 1], ['CUT_MID_WORD', 'trim', null], ['ENDS_MID_SENTENCE', 'trim', null], ['DEAD_AIR', 'delete_range', 12], ['DEAD_AIR', 'delete_range', 4]]);
+  assert.equal(watch.planFixes(issues, { apply: 'all' }).length, 14);
   // a fix that was tried is not tried again: the loop cannot spin on an issue its fix does not cure
   const tried = new Set(safe.map(f => f.signature));
   assert.deepEqual(watch.planFixes(issues, { tried }), []);
@@ -173,24 +245,32 @@ test('the tool: schema, profile, timeouts and the compact project', async () => 
   }
   // the tool goes to the project's watch route with the body untouched
   const calls = [];
-  const api = async (route, init) => { calls.push([route, init]); return route === '/health' ? { service: 'AI Edit Studio', version: '0.13.0' } : { ok: true, watch: { pass: true } }; };
+  const api = async (route, init) => { calls.push([route, init]); return route === '/health' ? { service: 'AI Edit Studio', version: '0.14.0' } : { ok: true, watch: { pass: true } }; };
   const out = await callAgentTool('studio_watch', { projectId: id, platform: 'reels' }, api);
   assert.deepEqual(calls[1], [`/studio/projects/${id}/watch`, { method: 'POST', body: { platform: 'reels' } }]); assert.equal(out.watch.pass, true);
   await assert.rejects(() => callAgentTool('studio_watch', { projectId: id }, async () => ({ service: 'AI Edit Studio', version: '0.12.4' })), e => e.code === 'RESTART_REQUIRED');
+  // the released 0.13.0 has no watch route: a daemon of that version is told to restart, instead of a 404
+  await assert.rejects(() => callAgentTool('studio_watch', { projectId: id }, async () => ({ service: 'AI Edit Studio', version: '0.13.0' })), e => e.code === 'RESTART_REQUIRED' && /0\.14/.test(e.message));
   // the CLI: --wait follows the loop to its end and prints the report, never the image bytes
   const { runStudioCommand } = await import('../src/agent-tools.mjs');
   let polls = 0;
   const loopApi = async (route, init) => {
-    if (route === '/health') return { service: 'AI Edit Studio', version: '0.13.0' };
+    if (route === '/health') return { service: 'AI Edit Studio', version: '0.14.0' };
     if (init?.body?.action === 'fix') return { ok: true, watch: { started: true, project: { id, status: 'rendering', sources: [] } } };
     if (init?.body?.action === 'report') return { ok: true, watch: { status: 'done', summary: '2 fix(es)', imageBase64: 'AAAA' } };
     return { project: { id, status: ++polls < 2 ? 'rendering' : 'ready', sources: [], options: {}, exports: [] } };
   };
   const waited = await runStudioCommand('watch', { 'project-id': id, action: 'fix', revision: '3', wait: true }, loopApi);
   assert.equal(waited.watch.status, 'done'); assert.equal(waited.watch.imageBase64, undefined); assert.equal(polls, 2);
-  const failing = async (route, init) => (route === '/health' ? { service: 'AI Edit Studio', version: '0.13.0' } : init?.body?.action === 'fix' ? { watch: { started: true, project: { id, status: 'rendering', sources: [] } } } : { project: { id, status: 'failed', errorCode: 'RENDER_FAILED', message: 'boom', sources: [] } });
+  const failing = async (route, init) => (route === '/health' ? { service: 'AI Edit Studio', version: '0.14.0' } : init?.body?.action === 'fix' ? { watch: { started: true, project: { id, status: 'rendering', sources: [] } } } : { project: { id, status: 'failed', errorCode: 'RENDER_FAILED', message: 'boom', sources: [] } });
   await assert.rejects(() => runStudioCommand('watch', { 'project-id': id, action: 'fix', revision: '3', wait: true }, failing), e => e.code === 'RENDER_FAILED');
   assert.ok(apiTimeoutMs(`/api/studio/projects/${id}/watch`) > 35_000, 'measuring a render may take longer than the default 35 s');
+  // the started loop answers with the compact project, not every clip and caption of the edit
+  const big = { id, name: 'x', revision: 4, status: 'rendering', sources: [{ file: 'a.mp4', duration: 60 }], options: { captions: Array.from({ length: 2000 }, (_, k) => ({ sourceIndex: 0, start: k * 0.03, end: k * 0.03 + 0.02, text: `caption ${k}` })) },
+    plan: { clips: Array.from({ length: 300 }, (_, k) => ({ id: `c${k}`, sourceIndex: 0, start: k * 0.2, end: k * 0.2 + 0.1 })), actualDuration: 30 }, exports: [] };
+  const fixStarted = await callAgentTool('studio_watch', { projectId: id, action: 'fix', revision: 4 }, async route => (route === '/health' ? { service: 'AI Edit Studio', version: '0.14.0' } : { ok: true, watch: { started: true, project: big } }));
+  assert.equal(fixStarted.watch.project.view, 'summary'); assert.equal(fixStarted.watch.project.status, 'rendering'); assert.equal(fixStarted.watch.project.counts.captions, 2000);
+  assert.ok(JSON.stringify(fixStarted).length < 5000, `${JSON.stringify(fixStarted).length} bytes`);
   const compact = compactProject({ id, name: 'x', revision: 4, sources: [], options: {}, exports: [], watch: { status: 'done', platform: 'tiktok', format: 'vertical', summary: '2 fix(es)', before: { score: 60 }, after: { score: 90 }, revisionBefore: 2, revisionAfter: 4, remaining: Array(50).fill({}), passes: [], proof: { file: 'p.jpg' } } });
   assert.deepEqual(Object.keys(compact.watch), ['status', 'platform', 'format', 'summary', 'before', 'after', 'revisionBefore', 'revisionAfter', 'proof', 'more']);
   assert.equal(compact.watch.proof, 'p.jpg');
@@ -221,6 +301,110 @@ test('picture: captions are drawn as the render draws them (drawtext and libass)
   assert.deepEqual(codes(pop), ['CAPTIONS_LOW_CONTRAST']); assert.equal(pop.issues[0].fix, undefined);
   // nothing is left behind in the measuring folder
   assert.deepEqual(await fs.readdir(dir), []);
+});
+
+test('picture: ink is measured at the size of the render, and two texts are never moved onto each other', { skip: noFfmpeg, timeout: 120_000 }, async () => {
+  const dir = path.join(root, 'ink-size');
+  // A boxed caption on a 1080×1920 TikTok render: its minimum font size and pixel border must not be blown up 4× by measuring at 270×480
+  const zone = watch.safeZone('tiktok', 1080, 1920), cue = 'WE MADE WAVES WHEN WE WON';
+  const caption = { kind: 'caption', text: cue, style: 'box', position: 'low', animation: 'none' };
+  const real = await watch.inkOf(caption, { w: 270, h: 480, renderW: 1080, renderH: 1920, vertical: true, dir });
+  const small = await watch.inkOf(caption, { w: 270, h: 480, vertical: true, dir });
+  assert.ok(real.box.w < 0.7 && small.box.w > real.box.w + 0.15, `${JSON.stringify(real.box)} vs ${JSON.stringify(small.box)}`);
+  assert.deepEqual(watch.zoneHits(real.box, zone), []);
+  const boxed = await watch.watchPicture({ file: path.join(root, 'not-read.mp4'), width: 1080, height: 1920, vertical: true, duration: 4, cues: [{ start: 0.5, end: 2, text: cue }], captionStyle: 'box', platform: 'tiktok', dir });
+  assert.deepEqual(boxed.issues, [], 'no false CAPTIONS_IN_UI_ZONE'); assert.ok(boxed.measured.captionBox.w < 0.7);
+  // Two white titles on a light wall at the same time: each gets a fix, and no two end up on the same spot
+  const file = path.join(root, 'wall.mp4');
+  const made = spawnSync(tools.ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0xF4F4F4:s=360x640:r=30:d=8,drawbox=x=0:y=ih*0.62:w=iw:h=ih*0.38:color=0x181818:t=fill', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', file], { encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+  const texts = [{ start: 2, end: 5, text: 'Big news', style: 'title', position: 'center' }, { start: 2, end: 5, text: 'Watch this', style: 'title', position: 'high' }];
+  const seen = await watch.watchPicture({ file, width: 360, height: 640, vertical: true, duration: 8, texts, dir });
+  assert.deepEqual(seen.issues.map(i => i.code), ['TEXT_LOW_CONTRAST', 'TEXT_LOW_CONTRAST']);
+  const fixed = applyOperations({ clips: [clip('a', 0, 8)], options: { texts } }, seen.issues.flatMap(i => i.fix?.operations ?? []), { sources: [{ duration: 8 }] }).options.texts;
+  const boxes = await Promise.all(fixed.map(t => watch.inkOf({ kind: 'text', text: t.text, style: t.style, position: t.position }, { w: 270, h: 480, renderW: 360, renderH: 640, vertical: true, dir })));
+  const [a, b] = boxes.map(x => x.box);
+  assert.ok(!(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h), `the texts overlap: ${JSON.stringify(fixed)}`);
+});
+
+test('the record: a copy leaves the loop behind, a loop cut off by a restart is closed with its undo, the final render follows the master format', { skip: noFfmpeg, timeout: 120_000 }, async () => {
+  const studio = await import('../src/studio.mjs');
+  const file = path.join(root, 'record.mp4');
+  const made = spawnSync(tools.ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=4', '-f', 'lavfi', '-i', 'sine=f=330:d=4', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', file], { encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+  let p = await studio.createProject({ name: 'record', inputs: [file] });
+  p = (await studio.editProject(p.id, { revision: p.revision, operations: [{ op: 'replace', clips: [{ sourceIndex: 0, start: 0, end: 3 }] }, { op: 'set_options', options: { masterFormat: 'qhd' } }] })).project;
+  // without a platform, or for a 16:9 one, the loop delivers the project's own master format
+  const planned = async platform => (await studio.watchProject(p.id, { action: 'fix', revision: p.revision, dryRun: true, ...(platform ? { platform } : {}) })).plan.format;
+  assert.deepEqual([await planned(), await planned('youtube'), await planned('whatsapp'), await planned('tiktok')], ['qhd', 'qhd', 'whatsapp', 'vertical']);
+
+  // the daemon stopped while the loop ran: on disk the project is rendering and the loop is running, one pass applied
+  const projectFile = path.join(root, 'studio', 'projects', p.id, 'project.json');
+  const saved = JSON.parse(await fs.readFile(projectFile, 'utf8'));
+  Object.assign(saved, { status: 'rendering', watch: { status: 'running', startedAt: new Date().toISOString(), revisionBefore: p.revision - 1, passes: [{ pass: 0, applied: [], skipped: [] }] } });
+  await fs.writeFile(projectFile, JSON.stringify(saved), 'utf8');
+  const restarted = await import(`../src/studio.mjs?restart=${Date.now()}`); // a fresh engine, as after a restart
+  const report = await restarted.watchProject(p.id, { action: 'report' });
+  assert.deepEqual([report.status, report.running, report.revisionAfter], ['interrupted', false, p.revision]);
+  assert.match(report.error, /INTERRUPTED/); assert.match(report.undo, new RegExp(`revision:${p.revision}, toRevision:${p.revision - 1}`));
+  assert.equal(JSON.parse(await fs.readFile(projectFile, 'utf8')).watch.status, 'interrupted', 'closed on disk too');
+  // a record left 'running' without a job behind it is closed when it is read
+  const live = await studio.getProject(p.id);
+  live.watch = { status: 'running', revisionBefore: p.revision, passes: [] };
+  const stale = await studio.watchProject(p.id, { action: 'report' });
+  assert.equal(stale.status, 'interrupted'); assert.equal(stale.undo, undefined, 'nothing to undo');
+
+  // a copy starts without the original's loop: no report, no sheet, no undo for revisions it never had
+  const sheet = path.join(root, 'studio', 'projects', p.id, 'watch', 'proof.jpg');
+  await fs.mkdir(path.dirname(sheet), { recursive: true }); await fs.writeFile(sheet, Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  live.watch = { status: 'done', summary: '1 fix(es)', revisionBefore: 1, revisionAfter: p.revision, proof: { file: sheet }, undo: 'studio_restore {…}' };
+  assert.ok((await studio.watchProject(p.id, { action: 'report', image: true })).imageBase64, 'the original shows its own sheet');
+  const copy = await studio.duplicateProject(p.id, {});
+  assert.equal(copy.watch, undefined); assert.equal(compactProject(copy).watch, undefined);
+  await assert.rejects(() => studio.watchProject(copy.id, { action: 'report' }), e => e.code === 'NOT_WATCHED');
+  // and a record that names a sheet outside the project's own folder does not hand that file out
+  (await studio.getProject(copy.id)).watch = { status: 'done', proof: { file: sheet } };
+  assert.equal((await studio.watchProject(copy.id, { action: 'report', image: true })).imageBase64, undefined);
+});
+
+test('MCP: the sheet is an image block, and action "fix" waits its turn behind earlier changes', { timeout: 30_000 }, async () => {
+  const http = await import('node:http');
+  const { spawn } = await import('node:child_process');
+  const id = '00000000-0000-4000-8000-000000000014', arrived = [];
+  const server = http.createServer((req, res) => {
+    let raw = ''; req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      const reply = body => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+      if (req.url === '/api/health') return reply({ ok: true, service: 'AI Edit Studio', version: '0.14.0', schemaVersion: 2 });
+      const body = raw ? JSON.parse(raw) : {};
+      arrived.push(`${req.url.split('/').at(-1)}${body.action ? `:${body.action}` : ''}`);
+      if (req.url.endsWith('/edit')) return void setTimeout(() => reply({ ok: true, project: { id, revision: 6, status: 'draft' } }), 600);
+      if (body.action === 'report') return reply({ ok: true, watch: { status: 'done', summary: '2 fix(es)', proof: { file: 'proof.jpg' }, mimeType: 'image/jpeg', imageBase64: '/9j/AAAA' } });
+      reply({ ok: true, watch: { started: true, project: { id, revision: 6, status: 'rendering' } } });
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const child = spawn(process.execPath, ['mcp.mjs'], { cwd: path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), env: { ...process.env, GAME_TRAILER_STUDIO_PORT: String(server.address().port) }, stdio: ['pipe', 'pipe', 'inherit'] });
+  const got = []; let buffer = '';
+  child.stdout.on('data', d => { buffer += d; let i; while ((i = buffer.indexOf('\n')) >= 0) { got.push(JSON.parse(buffer.slice(0, i))); buffer = buffer.slice(i + 1); } });
+  const send = m => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+  const until = async n => { for (let i = 0; i < 400; i++) { const m = got.find(x => x.id === n); if (m) return m; await new Promise(r => setTimeout(r, 25)); } throw new Error(`no answer to ${n}`); };
+  try {
+    send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+    await until(1);
+    send({ method: 'notifications/initialized' });
+    send({ id: 2, method: 'tools/call', params: { name: 'studio_edit', arguments: { projectId: id, revision: 5, operations: [{ op: 'set_options', options: { fadeOut: 0 } }] } } });
+    send({ id: 3, method: 'tools/call', params: { name: 'studio_watch', arguments: { projectId: id, action: 'fix', revision: 6 } } });
+    send({ id: 4, method: 'tools/call', params: { name: 'studio_watch', arguments: { projectId: id, action: 'report', image: true } } });
+    const [edit, fix, report] = await Promise.all([2, 3, 4].map(until));
+    assert.equal(edit.result.isError, false); assert.equal(fix.result.isError, false, JSON.stringify(fix.result));
+    assert.ok(arrived.indexOf('edit') < arrived.indexOf('watch:fix'), `the change that was sent first arrives first: ${arrived}`);
+    assert.ok(arrived.indexOf('watch:report') < arrived.indexOf('edit'), `a report does not wait for the queue: ${arrived}`);
+    const [text, image] = report.result.content;
+    assert.deepEqual([text.type, image?.type, image?.data, image?.mimeType], ['text', 'image', '/9j/AAAA', 'image/jpeg']);
+    assert.ok(!text.text.includes('/9j/AAAA') && report.result.structuredContent.watch.imageBase64 === undefined, 'the bytes are not in the text');
+    assert.equal(report.result.structuredContent.watch.summary, '2 fix(es)');
+  } finally { child.kill(); server.close(); }
 });
 
 test('end to end: a talk with white text on a white wall, a word cut in half, dead air and a clipped ending is watched, fixed and proven', { skip: noFfmpeg, timeout: 420_000 }, async () => {

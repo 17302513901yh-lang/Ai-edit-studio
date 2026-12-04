@@ -46,12 +46,14 @@ try { tools = toolsForProfile(process.env.AI_EDIT_STUDIO_TOOLS); }
 catch (e) { process.stderr.write(`AI_EDIT_STUDIO_TOOLS: ${e.message} Serving all tools.\n`); }
 
 /** Tools that only read or wait may run side by side; changes stay in arrival order so revisions follow each other. */
-const CONCURRENT = new Set([...agentTools.filter(t => t.annotations?.readOnlyHint).map(t => t.name), 'studio_wait', 'studio_qc', 'studio_check', 'studio_watch', 'studio_storyboard', 'studio_frame']);
+const CONCURRENT = new Set([...agentTools.filter(t => t.annotations?.readOnlyHint).map(t => t.name), 'studio_wait', 'studio_qc', 'studio_check', 'studio_storyboard', 'studio_frame']);
+/** studio_watch only reads when it watches or reports; action "fix" makes revisions and starts a job, so it queues. */
+const runsConcurrently = params => CONCURRENT.has(params.name) || (params.name === 'studio_watch' && (params.arguments?.action ?? 'watch') !== 'fix');
 const cancelled = new Set();
 let initialized = false, ready = false, protocol = '2025-06-18';
 
 function toolResult(id, result) {
-  const visual = result?.frame?.imageBase64 ? 'frame' : result?.storyboard?.imageBase64 ? 'storyboard' : null;
+  const visual = ['frame', 'storyboard', 'watch'].find(key => result?.[key]?.imageBase64) ?? null;
   // Structured content (2025-06-18) lets clients read fields without parsing the text block.
   const structured = value => (protocol >= '2025-06-18' && value && typeof value === 'object' && !Array.isArray(value) ? { structuredContent: value } : {});
   if (visual) {
@@ -115,7 +117,7 @@ function handle(line) {
   if (method !== 'tools/call') return error(id, -32601, 'Method not found');
   if (!params || !agentTools.some(t => t.name === params.name)) return error(id, -32602, 'Unknown tool');
   // A read or a wait never blocks the line: a ping or studio_get used to sit behind a 280 s studio_wait.
-  if (CONCURRENT.has(params.name)) return void guard(id, () => callTool(id, params));
+  if (runsConcurrently(params)) return void guard(id, () => callTool(id, params));
   queue = queue.then(() => guard(id, () => callTool(id, params)));
 }
 

@@ -116,6 +116,7 @@ export function speechCuts({ clips, transcripts = {}, sources = [], maxIssues = 
 // ---------------------------------------------------------------- sound
 
 const RATE = 16000, WINDOW = 320; // 20 ms windows
+const AUDIBLE = -60; // dBFS: a window above this has something to hear
 /** Level of the finished mix in 20 ms windows (dBFS, mono). Streamed: a 20-minute render stays a few hundred kB. */
 export function audioEnvelope(file, { tools = findFfmpegTools(), maxSeconds = 1500 } = {}) {
   return new Promise((resolve, reject) => {
@@ -145,11 +146,14 @@ export function listen(envelope, { duration, fadeIn = 0, fadeOut = 0, min = 1.5,
   const { db, window } = envelope, total = duration ?? envelope.duration;
   if (!db?.length) return { hasSound: false, programLevel: null, deadAir: [], abruptEnd: null, silentShare: 1 };
   const sorted = Float32Array.from(db).sort();
-  const program = sorted[Math.floor(sorted.length * 0.7)]; // the level the programme sits at when something sounds
+  // The programme level is judged from the windows that sound at all: a render with 4 s of speech and 16 s of
+  // silence has sound (and dead air), even though most of its windows are silent.
+  const audible = sorted.filter(v => v > AUDIBLE);
+  const hasSound = audible.length * window >= 0.5; // at least half a second of real sound
+  const program = hasSound ? audible[Math.floor(audible.length * 0.7)] : sorted[Math.floor(sorted.length * 0.7)]; // the level the programme sits at when something sounds
   const threshold = Math.min(-45, program - 30);
   const quietWindows = db.reduce((count, v) => count + (v < threshold ? 1 : 0), 0);
   const silentShare = quietWindows / db.length;
-  const hasSound = program > -60;
   const ranges = [];
   if (hasSound) {
     let start = null;
@@ -173,7 +177,10 @@ export function listen(envelope, { duration, fadeIn = 0, fadeOut = 0, min = 1.5,
   return { hasSound, programLevel: r2(program), threshold: r2(threshold), deadAir: ranges, abruptEnd, silentShare: r3(silentShare) };
 }
 
-/** anchoredAfter(t): something is pinned to the timeline after t (a text, marker, effect, layer), so a cut before it would move the picture under it. */
+/**
+ * anchoredAfter(t): something is pinned to the timeline after t (a text, marker, effect, layer, a voice-over), so a
+ * cut before it would move the picture under it. It may return a string that says what is pinned.
+ */
 export function soundIssues(heard, { duration, anchoredAfter = () => false }) {
   const issues = [];
   if (!heard.hasSound) return [{ severity: 'tip', code: 'NO_SOUND', time: 0, message: 'The render has no audible sound.' }];
@@ -182,13 +189,79 @@ export function soundIssues(heard, { duration, anchoredAfter = () => false }) {
     const atEnd = d.end >= duration - 0.1;
     const fixable = !atEnd && d.cut.to - d.cut.from >= 0.4;
     const pinned = fixable && anchoredAfter(d.cut.from);
+    const why = typeof pinned === 'string' ? pinned : 'texts, markers, effects and layers after it keep their times: move them too';
     issues.push({ severity: d.seconds >= 3 ? 'warning' : 'tip', code: 'DEAD_AIR', time: d.start, message: `Dead air ${d.start.toFixed(1)}–${d.end.toFixed(1)} s: ${d.seconds.toFixed(1)} s with nothing to hear (below ${heard.threshold} dBFS)${atEnd ? ', at the end of the video' : ''}.`,
-      measured: { start: d.start, end: d.end }, ...(fixable ? { fix: { label: `Cut ${r2(d.cut.to - d.cut.from)} s of silence${pinned ? ' (texts, markers, effects and layers after it keep their times: move them too)' : ''}`, ...(pinned ? { creative: true } : {}),
+      measured: { start: d.start, end: d.end }, ...(fixable ? { fix: { label: `Cut ${r2(d.cut.to - d.cut.from)} s of silence${pinned ? ` (${why})` : ''}`, ...(pinned ? { creative: true } : {}),
         operations: [{ op: 'delete_range', from: d.cut.from, to: d.cut.to }] } } : {}) });
   }
   if (heard.abruptEnd) issues.push({ severity: 'tip', code: 'ABRUPT_END', time: r2(duration), message: `The sound runs at ${heard.abruptEnd.level} dBFS until the very end: no pause and no fade in the last tenth of a second.`,
     fix: { label: 'Fade out over 0.4 s', creative: true, operations: [{ op: 'set_options', options: { fadeOut: 0.4 } }] } });
   return issues;
+}
+
+/**
+ * What a cut at timeline time t would move out of place: anchoredAfter for soundIssues. A voice-over is laid on the
+ * timeline from narrationStart and runs (padded) to the end of the edit, so ANY cut slides the picture against it
+ * and shortens it; texts, markers, effects, layers, hidden areas and bleeps keep their times.
+ */
+export function anchorsOf(options = {}) {
+  const times = [...(options.texts ?? []).map(t => t.start), ...(options.markers ?? []).map(m => m.time), ...(options.sfx ?? []).map(x => x.time), ...(options.overlays ?? []).map(o => o.at),
+    ...(options.regions ?? []).map(r => r.start ?? 0), ...(options.bleeps ?? []).map(b => b.start ?? 0)].filter(Number.isFinite);
+  const narration = Boolean(options.narration);
+  return t => (narration ? 'the voice-over keeps its timeline times: the picture after the cut would slide against it' : times.some(x => x > t));
+}
+
+/**
+ * A dead-air cut (timeline seconds, measured on the clips in `rows` = layout(clips)) as remove_ranges in SOURCE
+ * seconds, so it stays right when another fix of the same pass moves the timeline. remove_ranges cuts every clip of
+ * a source: when another shot of the edit plays the same source range (a reused shot, a cold open, a still), that
+ * shot would lose footage too, so the cut is `shared` and must not be applied without asking.
+ */
+export function deadAirCut(rows, { from, to }) {
+  const bySource = new Map(), measured = new Set();
+  for (const [k, r] of rows.entries()) {
+    const a = Math.max(from, r.timelineStart), b = Math.min(to, r.timelineEnd);
+    if (b - a < 0.05) continue;
+    measured.add(k);
+    const s = r.speed || 1, range = { start: r3(r.start + (a - r.timelineStart) * s), end: r3(r.start + (b - r.timelineStart) * s) };
+    bySource.set(r.sourceIndex, [...(bySource.get(r.sourceIndex) ?? []), range]);
+  }
+  const shared = rows.some((r, k) => !measured.has(k) && (bySource.get(r.sourceIndex) ?? []).some(x => x.start < r.end && x.end > r.start));
+  return { operations: [...bySource].map(([sourceIndex, ranges]) => ({ op: 'remove_ranges', sourceIndex, ranges })), shared };
+}
+
+/** Timeline fields of the operations a picture fix can carry (trim start/end are SOURCE seconds and never move). */
+const TIMELINE_FIELDS = { update_text: ['start', 'end'], add_text: ['start', 'end'], delete_range: ['from', 'to'], add_marker: ['time'] };
+/**
+ * An issue measured in a render that starts with `offset` seconds of brand intro, back in timeline seconds: its
+ * time and the time fields of its fix.
+ */
+export function toTimeline(issue, offset = 0) {
+  if (!offset) return issue;
+  const back = v => Math.max(0, r3(v - offset));
+  const out = { ...issue, ...(Number.isFinite(issue.time) ? { time: Math.max(0, r2(issue.time - offset)) } : {}) };
+  if (Array.isArray(issue.fix?.operations)) {
+    out.fix = { ...issue.fix, operations: issue.fix.operations.map(o => {
+      const fields = (TIMELINE_FIELDS[o?.op] ?? []).filter(k => Number.isFinite(o[k]));
+      return fields.length ? { ...o, ...Object.fromEntries(fields.map(k => [k, back(o[k])])) } : o;
+    }) };
+  }
+  return out;
+}
+
+/**
+ * Where the moment at timeline time t of one version of the edit (fromRows = layout(clips)) is in another version
+ * (toRows): the same source frame, found through the clips. null when the other version does not play it.
+ */
+export function mapTime(t, fromRows, toRows) {
+  const eps = 1e-6;
+  const row = fromRows.find(r => t >= r.timelineStart - eps && t <= r.timelineEnd + eps);
+  if (!row) return null;
+  const second = row.start + (t - row.timelineStart) * (row.speed || 1);
+  const at = toRows.filter(r => r.sourceIndex === row.sourceIndex && second >= r.start - eps && second <= r.end + eps)
+    .map(r => r.timelineStart + (second - r.start) / (r.speed || 1));
+  if (!at.length) return null;
+  return r3(at.reduce((best, x) => (Math.abs(x - t) < Math.abs(best - t) ? x : best)));
 }
 
 // ---------------------------------------------------------------- picture
@@ -228,27 +301,29 @@ const BOXED_TEXT = new Set(['lower', 'callout', 'note']);
  * blank frame, and return where its ink is. item: {kind:'text', text, style, position} or
  * {kind:'caption', text, style, position, animation, upper}.
  */
-export async function inkOf(item, { w, h, vertical, colors = {}, fontFile = null, fontName, fontsDir = null, dir, tools = findFfmpegTools() }) {
+export async function inkOf(item, { w, h, renderW = w, renderH = h, vertical, colors = {}, fontFile = null, fontName, fontsDir = null, dir, tools = findFfmpegTools() }) {
   await fs.mkdir(dir, { recursive: true });
   const stamp = `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const textFile = path.join(dir, `ink-${stamp}.txt`), assFile = path.join(dir, `ink-${stamp}.ass`);
   const font = fontFile ? `fontfile='${filterPath(fontFile)}':` : '';
-  const input = ['-hide_banner', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x00FF00:s=${w}x${h}:r=10:d=2`];
+  // Drawn at the render's own size, then scaled down like the render's frames: the styles have minimum font sizes and
+  // borders in pixels, so drawing at the small measuring size would give letters and boxes that are too big.
+  const input = ['-hide_banner', '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x00FF00:s=${renderW}x${renderH}:r=10:d=2`];
   let filter, seek = [];
   try {
     if (item.kind === 'caption' && item.animation && item.animation !== 'none') {
       // libass: the whole cue at once (karaoke, highlight) or its first chunk (pop, words), half a second in.
-      await fs.writeFile(assFile, buildAss([{ start: 0, end: 2, text: item.text }], { width: w, height: h, animation: item.animation, style: item.style, position: item.position, colors, fontName, upper: item.upper }), 'utf8');
+      await fs.writeFile(assFile, buildAss([{ start: 0, end: 2, text: item.text }], { width: renderW, height: renderH, animation: item.animation, style: item.style, position: item.position, colors, fontName, upper: item.upper }), 'utf8');
       filter = `ass=filename='${filterPath(assFile)}'${fontsDir ? `:fontsdir='${filterPath(fontsDir)}'` : ''}`;
       seek = ['-ss', '0.5'];
     } else if (item.kind === 'caption') {
       await fs.writeFile(textFile, wrapLines(item.text, captionWrapMax(item.style, vertical)).join('\n'), 'utf8');
-      filter = `drawtext=${font}textfile='${filterPath(textFile)}':expansion=none:${captionDrawStyle(item.style, item.position, w, vertical, colors)}:x=(w-text_w)/2`;
+      filter = `drawtext=${font}textfile='${filterPath(textFile)}':expansion=none:${captionDrawStyle(item.style, item.position, renderW, vertical, colors)}:x=(w-text_w)/2`;
     } else {
       await fs.writeFile(textFile, wrapLines(item.text, textWrapMax(item.style, vertical)).join('\n'), 'utf8');
-      filter = `drawtext=${font}textfile='${filterPath(textFile)}':expansion=none:${textDrawStyle(item.style, item.position, w, vertical, colors)}`;
+      filter = `drawtext=${font}textfile='${filterPath(textFile)}':expansion=none:${textDrawStyle(item.style, item.position, renderW, vertical, colors)}`;
     }
-    const { data, err } = await capture(tools, [...input, ...seek, '-frames:v', '1', '-vf', `${filter},format=rgb24`, '-f', 'rawvideo', 'pipe:1'], { maxBytes: w * h * 3 + 16 });
+    const { data, err } = await capture(tools, [...input, ...seek, '-frames:v', '1', '-vf', `${filter}${renderW !== w || renderH !== h ? `,scale=${w}:${h}:flags=area` : ''},format=rgb24`, '-f', 'rawvideo', 'pipe:1'], { maxBytes: w * h * 3 + 16 });
     if (data.length < w * h * 3) throw new StudioError('WATCH_FRAME', `The text could not be drawn for measuring. ${err}`.trim());
     return inkMask(data.subarray(0, w * h * 3), w, h);
   } finally { await fs.rm(textFile, { force: true }).catch(() => {}); await fs.rm(assFile, { force: true }).catch(() => {}); }
@@ -323,7 +398,7 @@ export async function watchPicture({ file, width, height, vertical, duration, te
   const size = measureSize(width, height), { w, h } = size;
   const zone = safeZone(platform, width, height);
   const c = filterColors(colors), textRgb = hexRgb(c.text);
-  const draw = { w, h, vertical, colors, fontFile, fontName, fontsDir, dir, tools };
+  const draw = { w, h, renderW: width, renderH: height, vertical, colors, fontFile, fontName, fontsDir, dir, tools };
   const issues = [], measured = { frames: 0, texts: { total: 0, measured: 0 }, captions: { total: cues.length, measured: 0 } };
   const frames = new Map();
   const frameAt = async t => { const key = t.toFixed(2); if (!frames.has(key)) { frames.set(key, await frameRgb(file, t, size, tools)); measured.frames++; } return frames.get(key); };
@@ -369,9 +444,14 @@ export async function watchPicture({ file, width, height, vertical, duration, te
   // --- on-screen texts
   const shown = texts.map((t, index) => ({ ...t, index })).filter(t => t.start < duration - 0.05);
   measured.texts.total = shown.length;
+  // Where each text will be once this watch's fixes are applied: its own place, or where an earlier fix moves it.
+  // A text is never moved onto another text that is on screen at the same time (nor two texts to one free spot).
+  const places = new Map();
+  const placeOf = async o => { if (!places.has(o.index)) places.set(o.index, (await inkOf({ kind: 'text', text: o.text, style: o.style, position: o.position }, draw)).box); return places.get(o.index); };
   for (const { item: t } of spread(shown, maxTexts)) {
     const end = Math.min(t.end, duration), label = `Text ${t.index + 1} "${t.text.slice(0, 40)}"`;
     const ink = await inkOf({ kind: 'text', text: t.text, style: t.style, position: t.position }, draw);
+    if (!places.has(t.index)) places.set(t.index, ink.box);
     if (!ink.box) continue;
     measured.texts.measured++;
     const problems = [];
@@ -400,11 +480,14 @@ export async function watchPicture({ file, width, height, vertical, duration, te
         const other = await inkOf({ kind: 'text', text: t.text, style: cand.style, position: cand.position }, draw);
         if (!other.box || other.clipped.length || zoneHits(other.box, zone).length) continue;
         if (captionBand && busyCaptions && overlaps(other.box, captionBand)) continue;
-        if (cand.position !== t.position && shown.some(o => o.index !== t.index && o.position === cand.position && o.start < end && o.end > t.start)) continue;
+        let onText = false;
+        for (const o of shown) if (o.index !== t.index && o.start < end && o.end > t.start && overlaps(other.box, await placeOf(o))) { onText = true; break; }
+        if (onText) continue;
         if (!BOXED_TEXT.has(cand.style) && sampleFrames.some(s => (contrastInBox(s.frame, other.box, w, h, textRgb) ?? 99) < 3)) continue;
         const moved = cand.position !== t.position, boxed = cand.style !== t.style;
         fix = { label: `${moved ? `Move to "${cand.position}"` : 'Lower-third box behind the text'}${moved && boxed ? ' on a lower-third box' : ''}`,
           operations: [{ op: 'update_text', index: t.index, ...(moved ? { position: cand.position } : {}), ...(boxed ? { style: cand.style, position: cand.position } : {}) }] };
+        places.set(t.index, other.box);
         break;
       }
       problems.forEach((p, k) => issues.push({ severity: 'warning', code: p.code, time: r2(p.code === 'TEXT_LOW_CONTRAST' ? low.time : t.start), text: t.index, message: p.message,
@@ -422,18 +505,23 @@ export async function watchPicture({ file, width, height, vertical, duration, te
 
 // ---------------------------------------------------------------- fixes
 
-/** Operations that never remove footage or reorder the story: applied by the finish loop without asking. */
-const SAFE_OPS = new Set(['trim', 'set_options', 'update_text', 'remove_text', 'remove_marker', 'beat_sync', 'delete_range', 'remove_ranges']);
-/** Codes whose fix is a matter of taste or removes a shot: only with apply:"all". */
-const CREATIVE_CODES = new Set(['SHORT_SHOT', 'LONG_SHOT', 'JUMP_CUT', 'WEAK_HOOK', 'FINALE_FADE', 'ABRUPT_END']);
+/**
+ * Operations the finish loop may apply without asking: nothing is removed but measured silence, nothing is reordered,
+ * and no cut moves except one that is inside a spoken word. (beat_sync re-times every cut: never safe.)
+ */
+const SAFE_OPS = new Set(['trim', 'set_options', 'update_text', 'remove_text', 'remove_marker', 'delete_range', 'remove_ranges']);
+/** Codes whose fix is a matter of taste, re-times the cuts or removes footage: only with apply:"all". */
+const CREATIVE_CODES = new Set(['SHORT_SHOT', 'LONG_SHOT', 'JUMP_CUT', 'WEAK_HOOK', 'FINALE_FADE', 'ABRUPT_END', 'OFF_BEAT', 'BLACK_FRAMES']);
 /** Codes whose cut is safe: measured silence. Any other cut is creative. */
 const SAFE_DELETE = new Set(['DEAD_AIR']);
+/** Codes whose trim is safe: a cut moved out of a spoken word, a last shot that lets its sentence finish. */
+const SAFE_TRIM = new Set(['CUT_MID_WORD', 'ENDS_MID_SENTENCE']);
 export function fixKind(issue) {
   const ops = issue?.fix?.operations;
   if (!Array.isArray(ops) || !ops.length) return null;
   if (issue.intended) return null;
   if (issue.fix.creative || CREATIVE_CODES.has(issue.code)) return 'creative';
-  if (ops.some(o => !SAFE_OPS.has(o?.op) || (['delete_range', 'remove_ranges'].includes(o.op) && !SAFE_DELETE.has(issue.code)))) return 'creative';
+  if (ops.some(o => !SAFE_OPS.has(o?.op) || (['delete_range', 'remove_ranges'].includes(o.op) && !SAFE_DELETE.has(issue.code)) || (o.op === 'trim' && !SAFE_TRIM.has(issue.code)))) return 'creative';
   return 'safe';
 }
 export const fixSignature = issue => `${issue.code}|${JSON.stringify(issue.fix?.operations ?? null)}`;
@@ -468,6 +556,30 @@ export function verdictWith(base, extra, gradeOf) {
   const errors = counted.filter(i => i.severity === 'error').length, warnings = counted.filter(i => i.severity === 'warning').length;
   const score = clamp(Math.round(base.score - extra.reduce((s, i) => s + weight[i.severity], 0)), 0, 100);
   return { pass: base.pass && !extra.some(i => i.severity === 'error'), score, grade: gradeOf(score, errors, warnings), errors, warnings, tips: issues.filter(i => i.severity === 'tip').length, issues };
+}
+
+/**
+ * The moments of the before/after sheet, in seconds of each FILE. marks = [{time, rows}]: a fix's time on the
+ * timeline of the version it was measured on (rows = layout(clips) of that version; a later pass measures the edit an
+ * earlier pass changed). Each mark is followed through the clips to the same source frame in the first and the last
+ * version, so trims and cuts of every pass are taken into account; the brand intro of each file is added.
+ * first/last = {rows, intro, fileDuration}. Without two marks: four moments spread over the first version.
+ */
+export function proofTimes({ marks = [], first, last, max = 6 }) {
+  const end = rows => rows.at(-1)?.timelineEnd ?? 0;
+  const follow = (t, rows, to) => mapTime(t, rows, to.rows) ?? (end(rows) ? t * end(to.rows) / end(rows) : 0);
+  const moments = [];
+  for (const m of marks) {
+    if (!Number.isFinite(m.time) || !m.rows?.length) continue;
+    const before = follow(m.time, m.rows, first);
+    if (moments.some(x => Math.abs(x.before - before) < 0.1)) continue;
+    moments.push({ before, after: follow(m.time, m.rows, last) });
+  }
+  moments.sort((a, b) => a.before - b.before);
+  const chosen = moments.length >= 2 ? moments.slice(0, max)
+    : Array.from({ length: 4 }, (_, k) => { const before = end(first.rows) * (k + 0.5) / 4; return { before, after: follow(before, first.rows, last) }; });
+  const inFile = (v, side) => { const room = Number.isFinite(side.fileDuration) ? side.fileDuration : (side.intro ?? 0) + end(side.rows); return r3(clamp((side.intro ?? 0) + v + 0.05, 0, Math.max(0, room - 0.1))); };
+  return chosen.map(m => ({ before: inFile(m.before, first), after: inFile(m.after, last) }));
 }
 
 /**

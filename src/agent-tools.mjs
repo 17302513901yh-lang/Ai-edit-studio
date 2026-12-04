@@ -6,7 +6,7 @@ import { TEMPLATES } from './templates.mjs';
 import { LIMITS } from '../public/edit-ops.js';
 import { STORY_GUIDE } from './story.mjs';
 const T = LIMITS.editSeconds, S = LIMITS.sourceSeconds, SRC = { type: 'integer', minimum: 0, maximum: LIMITS.sources - 1 };
-export const STUDIO_VERSION = '0.13.0';
+export const STUDIO_VERSION = '0.14.0';
 /**
  * Tool profiles: the full list costs an agent about 23k tokens of context before it has done anything.
  * "core" is the set that covers the common paths (make, look, change, check, render); every tool stays
@@ -368,7 +368,10 @@ function slimResult(name, args, result) {
   if (!result || typeof result !== 'object') return result;
   if (name === 'studio_get') return args.view === 'summary' ? { ...result, project: compactProject(result.project) } : result;
   if (name === 'studio_list' && Array.isArray(result.projects)) return { ...result, projects: result.projects.map(listEntry) };
-  return result.project?.sources ? { ...result, project: compactProject(result.project) } : result;
+  let out = result.project?.sources ? { ...result, project: compactProject(result.project) } : result;
+  // studio_watch {action:"fix"} answers {watch:{project, started}}: the started job gets the compact project too
+  if (out.watch?.project?.sources) out = { ...out, watch: { ...out.watch, project: compactProject(out.watch.project) } };
+  return out;
 }
 export async function callAgentTool(name, args = {}, api) { return slimResult(name, args, await callAgentToolFull(name, args, api)); }
 async function callAgentToolFull(name, args = {}, api) {
@@ -390,7 +393,7 @@ async function callAgentToolFull(name, args = {}, api) {
   const health = await api('/health');
   const version = String(health.version || '').match(/^(\d+)\.(\d+)\./);
   if (name === 'studio_frame' && args.sourceIndex === undefined && !args.exportId) throw new StudioError('INVALID_ARGUMENTS', 'Give sourceIndex or exportId.');
-  const needs = ['studio_watch', 'studio_retakes', 'studio_censor', 'studio_redact', 'studio_scenes', 'studio_check', 'studio_estimate', 'studio_convert', 'studio_localize'].includes(name) ? 13 : ['studio_apply'].includes(name) ? 11 : name === 'studio_music' ? 10 : ['studio_lut', 'studio_color_match', 'studio_stabilize', 'studio_music_fit', 'studio_audio_repair', 'studio_sfx', 'studio_auto_zoom', 'studio_auto_broll', 'studio_batch', 'studio_compare'].includes(name) ? 9
+  const needs = name === 'studio_watch' ? 14 : ['studio_retakes', 'studio_censor', 'studio_redact', 'studio_scenes', 'studio_check', 'studio_estimate', 'studio_convert', 'studio_localize'].includes(name) ? 13 : ['studio_apply'].includes(name) ? 11 : name === 'studio_music' ? 10 : ['studio_lut', 'studio_color_match', 'studio_stabilize', 'studio_music_fit', 'studio_audio_repair', 'studio_sfx', 'studio_auto_zoom', 'studio_auto_broll', 'studio_batch', 'studio_compare'].includes(name) ? 9
     : ['studio_render_range', 'studio_fit_duration', 'studio_sections', 'studio_search', 'studio_assemble', 'studio_sync', 'studio_multicam', 'studio_export_timeline', 'studio_comments', 'studio_proxies'].includes(name) ? 8
     : ['studio_find_clips', 'studio_qc', 'studio_wait', 'studio_queue', 'studio_recipe', 'studio_freeze'].includes(name) ? 7
     : ['studio_auto_edit', 'studio_transcribe', 'studio_transcript', 'studio_text_edit', 'studio_reframe', 'studio_publish_pack', 'studio_brand'].includes(name) ? 6
