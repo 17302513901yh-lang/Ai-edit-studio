@@ -2,6 +2,7 @@
 // clip with two alternating <video> elements so cuts land close to the frame.
 // Look, captions and titles are CSS approximations; the FFmpeg render is leading.
 import { layout } from './edit-ops.js';
+import { keyPixels } from './chroma.js';
 import { mapCaptions } from './captions.js';
 import { t } from './i18n.js';
 
@@ -316,10 +317,11 @@ export class Player {
     if (!el) return;
     const program = this.mode === 'program' && this.rows.length;
     const o = program ? (this.options.overlays ?? []).find(x => t >= x.at && t < x.at + (x.end - x.start)) : null;
-    if (!o) { if (!el.hidden) { el.hidden = true; el.pause(); } return; }
+    if (!o) { if (!el.hidden) { el.hidden = true; el.pause(); } this.keyLayer(null, el); return; }
     const url = new URL(this.mediaUrl('source', o.sourceIndex), location.href).href;
     if (el.src !== url) el.src = url;
-    el.className = `stage-layer ${o.mode} ${o.position}`;
+    el.className = `stage-layer ${o.mode} ${o.position}${o.key ? ' keyed-source' : ''}`;
+    this.keyLayer(o, el);
     el.style.setProperty('--layer-size', `${Math.round((o.size ?? 0.32) * 100)}%`);
     el.style.filter = this.liveLook ? cssLook(this.options, {}) : 'none';
     el.hidden = false;
@@ -328,8 +330,52 @@ export class Player {
     if (this.playing && el.paused) el.play().catch(() => {}); else if (!this.playing && !el.paused) el.pause();
   }
 
+  /**
+   * Green screen in the monitor: the layer is drawn on a canvas with its key colour made transparent, the way the
+   * render's chromakey does it (distance in the colour plane; `keySimilarity` is fully clear, `keyBlend` the soft edge).
+   */
+  keyLayer(o, video) {
+    const canvas = this.keyEl ??= this.stage.querySelector('#stage-key');
+    if (!canvas) return;
+    if (!o?.key) { if (!canvas.hidden) canvas.hidden = true; cancelAnimationFrame(this.keyFrame); this.keyFrame = 0; return; }
+    canvas.className = `stage-layer ${o.mode} ${o.position} keyed`;
+    canvas.style.setProperty('--layer-size', `${Math.round((o.size ?? 0.32) * 100)}%`);
+    canvas.style.filter = video.style.filter;
+    canvas.hidden = false;
+    this.keyOf = o;
+    if (!this.keyFrame) { const loop = () => { this.keyFrame = canvas.hidden ? 0 : requestAnimationFrame(loop); this.drawKey(canvas, video); }; this.keyFrame = requestAnimationFrame(loop); }
+  }
+  drawKey(canvas, video) {
+    const o = this.keyOf;
+    if (!o || !video.videoWidth || video.readyState < 2) return;
+    // A small picture is enough for a preview and keeps the per-pixel loop cheap.
+    const w = Math.min(480, video.videoWidth), h = Math.max(2, Math.round(w * video.videoHeight / video.videoWidth));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let image;
+    try { ctx.clearRect(0, 0, w, h); ctx.drawImage(video, 0, 0, w, h); image = ctx.getImageData(0, 0, w, h); } catch { return; }
+    keyPixels(image.data, o.key, o.keySimilarity ?? 0.3, o.keyBlend ?? 0.08);
+    ctx.putImageData(image, 0, 0);
+  }
+
+  /** Outlines of the hidden areas (blur, pixelate, box) that are active at this time. */
+  regions(t) {
+    const root = this.regionEl ??= this.stage.querySelector('#stage-regions');
+    if (!root) return;
+    const active = this.mode === 'program' && this.rows.length ? (this.options.regions ?? []).filter(g => t >= (g.start ?? 0) && (g.end == null || t < g.end)) : [];
+    const key = active.map(g => `${g.x}|${g.y}|${g.w}|${g.h}|${g.mode}|${g.color}`).join(';');
+    if (root.dataset.key === key) return;
+    root.dataset.key = key;
+    root.replaceChildren(...active.map(g => {
+      const box = document.createElement('i'); box.className = g.mode ?? 'blur'; box.dataset.index = String((this.options.regions ?? []).indexOf(g)); box.append(document.createElement('b'));
+      Object.assign(box.style, { left: `${g.x * 100}%`, top: `${g.y * 100}%`, width: `${g.w * 100}%`, height: `${g.h * 100}%` });
+      if (g.mode === 'box') box.style.background = g.color || '#000000';
+      return box;
+    }));
+  }
+
   overlay(t) {
-    this.layer(t);
+    this.layer(t); this.regions(t);
     const { title, caption, end, texts } = this.overlays, o = this.options;
     if (texts) {
       const program = this.mode === 'program' && this.liveLook && this.rows.length;

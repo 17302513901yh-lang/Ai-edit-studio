@@ -512,7 +512,7 @@ function renderCues() {
 // ---------------------------------------------------------------- options form
 const NUMBER_FIELDS = ['duration', 'finaleSeconds', 'trimStart', 'trimEnd', 'lookStrength', 'exposure', 'fadeIn', 'fadeOut', 'musicTrimStart', 'narrationStart', 'narrationTrimStart', 'narrationGain', 'captionOffset'];
 const TEXT_FIELDS = ['title', 'label', 'endTitle', 'logo', 'music', 'narration', 'brief'];
-const SELECT_FIELDS = ['progressBar', 'masterFormat', 'socialSize', 'sourceChannel', 'captionPosition', 'captionAnimation', 'captionCase', 'voiceEnhance'];
+const SELECT_FIELDS = ['progressBar', 'masterFormat', 'socialSize', 'sourceChannel', 'captionPosition', 'captionAnimation', 'captionCase', 'voiceEnhance', 'waveform'];
 const CHECK_FIELDS = ['duckMusic', 'reduceRumble', 'exportVertical', 'exportShare', 'exportSquare', 'exportPortrait'];
 function fillOptions() {
   const o = state.options;

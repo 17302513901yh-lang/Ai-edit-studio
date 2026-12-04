@@ -12,7 +12,7 @@ import { quietRanges, BUILTIN_LUTS, cubeText, validateCube, autoTarget, colorCor
 import { runProcess } from './process.mjs';
 import { proposeSilenceCuts } from './silence.mjs';
 import { normalizeOptions, validateClips, proposeEdit, EXPORT_PRESETS, DEFAULT_EXPORT_FORMATS, MAX_EXPORT_FORMATS, validateCaptionSources, validateOverlaySources, previewShape } from './editing.mjs';
-import { applyOperations, coreClips, diffEdits, EditError, LIMITS, layout } from '../public/edit-ops.js';
+import { applyOperations, coreClips, diffEdits, EditError, LIMITS, layout, overlapOf } from '../public/edit-ops.js';
 import { analyzeMusicFile, timelineBeats } from './beats.mjs';
 import { reviewEdit, describeTimeline, curvesFor, highlights as findHighlights, hookScore } from '../public/insights.js';
 import { templateOptions } from './templates.mjs';
@@ -296,6 +296,7 @@ export async function exportProject(id, request = {}) {
   const project = await getProject(id);
   if (!project.plan) throw new StudioError('PLAN_REQUIRED', 'Create an edit proposal first.');
   const preview = request.preview === true;
+  if (preview && Array.isArray(request.formats) && request.formats.some(f => f !== 'preview')) throw new StudioError('INVALID_EXPORT', 'A preview is one small render: leave out formats (previewFormat chooses its shape), or leave out preview to render these formats.');
   const formats = preview ? ['preview'] : (request.formats ?? DEFAULT_EXPORT_FORMATS);
   if (!Array.isArray(formats) || !formats.length || formats.length > MAX_EXPORT_FORMATS + 1
     || new Set(formats).size !== formats.length || formats.some(f => !Object.hasOwn(EXPORT_PRESETS, f) && f !== 'stems' && !(preview && f === 'preview'))) {
@@ -548,6 +549,8 @@ export async function editProject(id, request = {}) {
     }
   }
   const captionsWarnings = captionsLimit.dropped ? [captionsLimitMessage(captionsLimit.dropped)] : [];
+  // A transition can take at most half of the shorter neighbour; say so when this change asked for more.
+  captionsWarnings.push(...shortenedTransitions(before.clips, next.clips));
   // Re-check after async work: another client may have saved meanwhile.
   if (request.revision !== project.revision || active.has(project.status)) throw new StudioError('REVISION_CONFLICT', 'Project has changed in the meantime.');
   const options = await checkedOptions(next.options);
@@ -1485,9 +1488,23 @@ export async function syncProject(id, request = {}) {
     note: 'offset = seconds the source started AFTER the reference (negative = before). Source time = reference time − offset. Confidence ≥ 1.5 is reliable.' };
 }
 
+/** Transitions that this change made longer than their shots allow: the render shortens them, the caller hears it. */
+function shortenedTransitions(beforeClips = [], clips = []) {
+  const cut = list => { const out = new Map(); list.forEach((c, i) => { const wanted = Number(c.transitionSeconds) || 0; if (i && c.transition && c.transition !== 'cut' && wanted) { const real = overlapOf(list[i - 1], c); if (wanted - real > 0.005) out.set(c.id ?? i, { shot: i + 1, wanted, real }); } }); return out; };
+  const was = cut(beforeClips), rows = [...cut(clips)].filter(([id, r]) => { const old = was.get(id); return !old || old.wanted !== r.wanted || old.real !== r.real; }).map(([, r]) => r);
+  if (!rows.length) return [];
+  const text = rows.slice(0, 5).map(r => `shot ${r.shot}: ${r.wanted} s → ${r.real} s`).join(', ');
+  return [`${rows.length === 1 ? 'A transition is' : `${rows.length} transitions are`} longer than half of the shorter neighbouring shot and will be shortened in the render (${text}${rows.length > 5 ? ', …' : ''}). Use a shorter transitionSeconds or longer shots.`];
+}
+
 /** Multicam edit: picture follows who is talking; one continuous sound source (extracted to a voice track). */
 export async function multicamProject(id, request = {}) {
   let project = await getProject(id);
+  if (Array.isArray(request.cameras)) {
+    if (new Set(request.cameras).size !== request.cameras.length) throw new StudioError('INVALID_ARGUMENTS', 'cameras lists a source twice; give each camera once.');
+    const missing = request.cameras.filter(i => !project.sources[i]);
+    if (missing.length) throw new StudioError('INVALID_ARGUMENTS', `cameras: source ${missing.join(', ')} does not exist (0–${project.sources.length - 1}).`);
+  }
   if (!project.sources.some(s => s.audio?.length)) throw new StudioError('NOT_ANALYZED', 'Analyze the sources first (studio_analyze).');
   if (!project.sync || request.resync) await syncProject(id, { reference: request.audioSource ?? 0 });
   project = await getProject(id);
@@ -1555,7 +1572,9 @@ export async function commentsProject(id, request = {}) {
     const text = String(request.text ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 500);
     if (!text) throw new StudioError('INVALID_ARGUMENTS', 'text is required.');
     if (project.comments.length >= 500) throw new StudioError('TOO_MANY_COMMENTS', 'At most 500 comments per project.');
-    const time = Math.max(0, Number(request.time) || 0);
+    const time = request.time === undefined ? 0 : Number(request.time), length = project.plan?.actualDuration ?? 0;
+    if (!Number.isFinite(time) || time < 0) throw new StudioError('INVALID_ARGUMENTS', 'time must be a timeline time in seconds, 0 or more.');
+    if (project.plan && time > length + 0.05) throw new StudioError('INVALID_ARGUMENTS', `time ${time} s is after the end of the edit (0–${Math.round(length * 100) / 100} s).`);
     const { clipAt } = await import('../public/edit-ops.js');
     const hit = project.plan ? clipAt(project.plan.clips, time) : null;
     const comment = { id: randomUUID().slice(0, 8), time, clip: hit?.clip.id ?? null, sourceTime: hit ? Math.round(hit.sourceTime * 1000) / 1000 : null, text,
@@ -1852,6 +1871,10 @@ export async function musicProject(id, request = {}) {
   if (active.has(project.status)) throw new StudioError('PROJECT_BUSY', 'Wait until this production has finished.');
   const editLength = Math.round(project.plan.actualDuration * 1000) / 1000;
   const duration = Math.max(4, Math.min(600, Number(request.duration ?? editLength)));
+  if (Array.isArray(request.drops)) {
+    const outside = request.drops.map(Number).filter(t => !Number.isFinite(t) || t <= 0 || t >= duration);
+    if (outside.length) throw new StudioError('INVALID_ARGUMENTS', `drops must be timeline seconds inside the music (between 0 and ${duration} s); not ${outside.slice(0, 5).join(', ')}.`);
+  }
   const drops = request.drops === undefined || request.drops === 'auto' ? autoDrops(project) : (Array.isArray(request.drops) ? request.drops : []).map(Number).filter(t => Number.isFinite(t) && t > 0 && t < duration).sort((a, b) => a - b);
   const speech = project.sources.some(s => s.hasAudio) && (project.options.gameGain ?? 1) > 0 && project.plan.clips.some(c => (c.gain ?? 1) > 0 && project.sources[c.sourceIndex]?.hasAudio);
   const gainDefault = speech ? 0.3 : 0.85;
