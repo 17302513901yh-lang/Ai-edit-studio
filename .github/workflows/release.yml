@@ -1,6 +1,6 @@
 # Makes the GitHub release for a new version: when main holds a package.json version that has no tag yet, the tag
 # is made on that commit and the release gets that version's section of CHANGELOG.md as its notes.
-# Publishing to npm stays a manual step (npm publish); the MCP Registry workflow needs the npm package first.
+# Publishing to npm and the MCP Registry is the job of publish-npm.yml.
 name: Release
 on:
   push:
