@@ -116,8 +116,10 @@ test('overlays: split screen takes half the frame, a key removes the green scree
 });
 
 test('filter paths: an apostrophe and extra colons survive both parsing levels', () => {
-  assert.equal(filterPath("/data/O'Brien/t.txt"), "/data/O'\\\\\\''Brien/t.txt");
-  assert.equal(filterPath('/data/a:b/c.txt'), '/data/a\\:b/c.txt');
+  // On Windows the path gets a drive letter (with its own escaped colon) in front.
+  const noDrive = value => value.replace(/^[A-Za-z]\\:/, '');
+  assert.equal(noDrive(filterPath("/data/O'Brien/t.txt")), "/data/O'\\\\\\''Brien/t.txt");
+  assert.equal(noDrive(filterPath('/data/a:b/c.txt')), '/data/a\\:b/c.txt');
 });
 
 test('scene split: shots follow the measured cuts, flashes join their neighbour, the clip limit holds', () => {
