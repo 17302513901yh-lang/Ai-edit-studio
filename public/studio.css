@@ -324,8 +324,12 @@ dialog::backdrop{background:#000b;backdrop-filter:blur(3px)}
 .stage-layer.split{object-fit:cover}
 .stage-layer.split.left{top:0;left:0;width:50%;height:100%}.stage-layer.split.right{top:0;right:0;width:50%;height:100%}
 .stage-layer.split.top{top:0;left:0;width:100%;height:50%}.stage-layer.split.bottom{bottom:0;left:0;width:100%;height:50%}
-.stage-layer.keyed{border:0;box-shadow:none;outline:1px dashed #6f6c}
+.stage-layer.keyed{border:0;box-shadow:none}
 .stage-regions{position:absolute;inset:0;z-index:3;pointer-events:none}
+.stage-regions i{pointer-events:auto;cursor:move;touch-action:none}.stage-regions i b{position:absolute;right:-5px;bottom:-5px;width:12px;height:12px;border-radius:50%;background:#fff;border:1px solid #0009;cursor:nwse-resize}
+.stage-regions i.dragging{border-color:var(--accent,#e8ff7a)}
+.stage-layer.keyed-source{opacity:0}
+.whole-edit{margin-top:12px}
 .stage-regions i{position:absolute;border:1.5px dashed #fffc;border-radius:2px;backdrop-filter:blur(9px);background:#0003}
 .stage-regions i.box{backdrop-filter:none}.stage-regions i.pixelate{backdrop-filter:blur(5px) contrast(1.15)}
 .region-row .place{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.region-row .when{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:6px;align-items:end}

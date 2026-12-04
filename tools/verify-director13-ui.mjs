@@ -33,8 +33,7 @@ try {
   const page = await context.newPage(); page.on('pageerror', e => report.errors.push(e.message)); page.on('dialog', d => d.accept());
   await page.goto(`${base}/#${projectId}`);
   await page.locator('#lane-video .clip').first().waitFor();
-  await page.click('.right .tabs [data-tab="shot"]');
-  await page.locator('#lane-video .clip').first().click();   // the shot panel shows with a selected shot
+  await page.click('.right .tabs [data-tab="shot"]');   // layers and hidden areas belong to the whole edit: no shot has to be selected
   const row = page.locator('#overlay-list .overlay-row').first();
   await row.waitFor();
   const selects = row.locator('select');   // mode, position, size, sound, key
@@ -57,6 +56,15 @@ try {
   await page.locator('#overlay-list .overlay-row').first().locator('select').nth(4).selectOption('#00ff00');
   p = await saved(page, projectId);
   assert.equal(p.options.overlays[0].key, '#00ff00'); assert.equal(p.options.overlays[0].keySimilarity, 0.3);
+  // The monitor keys the layer live: the green of the layer is transparent on the canvas.
+  await page.locator('#overlay-list .overlay-row .muted').first().click();
+  const clear = await page.waitForFunction(() => {
+    const c = document.querySelector('#stage-key'); if (!c || c.hidden || !c.width) return null;
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] === 0) n++;
+    return n > 0 ? n / (d.length / 4) : null;
+  }, null, { timeout: 15000 }).then(h => h.jsonValue());
+  assert.ok(clear > 0.3, `share of transparent pixels ${clear}`);
+  pass('green screen is keyed live in the monitor');
   await page.locator('#overlay-list .overlay-row').first().locator('select').nth(4).selectOption('');
   p = await saved(page, projectId);
   assert.equal(p.options.overlays[0].key, undefined);
@@ -85,6 +93,19 @@ try {
   await page.locator('#stage-regions i.pixelate').waitFor({ timeout: 5000 });
   const box = await page.locator('#stage-regions i').first().evaluate(n => [n.style.left, n.style.width]);
   assert.deepEqual(box, ['10%', '90%']);
+  // Drag in the monitor: narrow it with the numbers first, then move it by 20 % of the frame width.
+  await numbers().nth(2).fill('30'); await numbers().nth(2).dispatchEvent('change');
+  const handle = page.locator('#stage-regions i').first(), frame = await page.locator('#stage-regions').boundingBox(), at = await handle.boundingBox();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await page.mouse.down();
+  await page.mouse.move(at.x + at.width / 2 + frame.width * 0.2, at.y + at.height / 2 + frame.height * 0.1, { steps: 6 }); await page.mouse.up();
+  p = await saved(page, projectId);
+  assert.ok(Math.abs(p.options.regions[0].x - 0.3) < 0.02 && Math.abs(p.options.regions[0].w - 0.3) < 0.005, JSON.stringify(p.options.regions[0]));
+  const corner = await page.locator('#stage-regions i b').first().boundingBox();
+  await page.mouse.move(corner.x + 5, corner.y + 5); await page.mouse.down();
+  await page.mouse.move(corner.x + 5 + frame.width * 0.1, corner.y + 5, { steps: 4 }); await page.mouse.up();
+  p = await saved(page, projectId);
+  assert.ok(Math.abs(p.options.regions[0].w - 0.4) < 0.02, JSON.stringify(p.options.regions[0]));
+  pass('hidden area is moved and resized by dragging in the monitor');
   await page.locator('#region-list .region-row').first().locator('button.danger').click();
   p = await saved(page, projectId);
   assert.deepEqual(p.options.regions, []); assert.equal(await page.locator('#stage-regions i').count(), 0);
@@ -100,7 +121,7 @@ try {
   // Dutch.
   await page.evaluate(() => localStorage.setItem('studio-lang', 'nl')); await page.reload();
   await page.locator('#lane-video .clip').first().waitFor();
-  await page.click('.right .tabs [data-tab="shot"]'); await page.locator('#lane-video .clip').first().click();
+  await page.click('.right .tabs [data-tab="shot"]');
   assert.equal((await page.locator('#region-add').textContent()).trim(), 'Gebied verbergen bij afspeelkop');
   assert.ok((await page.locator('#overlay-list select').first().locator('option').allTextContents()).includes('Split screen (helft van het beeld)'));
   pass('Dutch labels');

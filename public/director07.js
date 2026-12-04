@@ -152,6 +152,30 @@ function renderRegions() {
   }));
 }
 
+/** Drag a hidden area in the monitor to move it; drag its corner to resize it. One edit per drag. */
+function wireRegionDrag() {
+  const root = $('stage-regions'); if (!root) return;
+  root.addEventListener('pointerdown', ev => {
+    const box = ev.target.closest('i'); if (!box || ctx.busy()) return;
+    const index = Number(box.dataset.index), rows = ctx.state.options.regions ?? [], g = rows[index]; if (!g) return;
+    ev.preventDefault();
+    const frame = root.getBoundingClientRect(), resize = ev.target.tagName === 'B', x0 = ev.clientX, y0 = ev.clientY;
+    const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), r3 = v => Math.round(v * 1000) / 1000;
+    let next = g;
+    box.classList.add('dragging'); box.setPointerCapture(ev.pointerId);
+    const move = e => {
+      const dx = (e.clientX - x0) / frame.width, dy = (e.clientY - y0) / frame.height;
+      next = resize ? { ...g, w: r3(clamp(g.w + dx, 0.02, 1 - g.x)), h: r3(clamp(g.h + dy, 0.02, 1 - g.y)) } : { ...g, x: r3(clamp(g.x + dx, 0, 1 - g.w)), y: r3(clamp(g.y + dy, 0, 1 - g.h)) };
+      Object.assign(box.style, { left: `${next.x * 100}%`, top: `${next.y * 100}%`, width: `${next.w * 100}%`, height: `${next.h * 100}%` });
+    };
+    const up = () => {
+      box.removeEventListener('pointermove', move); box.classList.remove('dragging');
+      if (next !== g) setRegions(rows.map((r, k) => (k === index ? next : r)), t('Hidden area'));
+    };
+    box.addEventListener('pointermove', move); box.addEventListener('pointerup', up, { once: true }); box.addEventListener('pointercancel', up, { once: true });
+  });
+}
+
 // ------------------------------------------------------------------ shot: sound & motion
 function renderShot() {
   const clip = ctx.state.clips.find(c => ctx.state.selection.has(c.id));
@@ -259,6 +283,7 @@ export function initDirector07(context) {
   $('clips-make').onclick = makeClips;
   $('insert-layer').onclick = addLayer;
   if ($('region-add')) $('region-add').onclick = addRegion;
+  wireRegionDrag();
   $('shot-audioShift').oninput = () => { const v = Number($('shot-audioShift').value); $('shot-audioShift-out').textContent = `${v > 0 ? '+' : ''}${v.toFixed(1)} s`; };
   $('shot-audioShift').onchange = () => ctx.edit([{ op: 'set', clips: selectedIds(), audioShift: Number($('shot-audioShift').value) }], t('Sound cut'));
   $('shot-punch').onclick = () => {

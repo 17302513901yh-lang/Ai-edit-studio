@@ -115,6 +115,17 @@ test('overlays: split screen takes half the frame, a key removes the green scree
   assert.equal(normalizeOptions({}).waveform, 'off');
 });
 
+test('monitor green screen: the key colour and its shades become transparent, other colours stay', async () => {
+  const { keyPixels } = await import('../public/player.js');
+  const px = new Uint8ClampedArray([0, 255, 0, 255, 20, 200, 30, 255, 200, 40, 40, 255, 255, 255, 255, 255, 0, 0, 255, 255]);
+  assert.equal(keyPixels(px, '#00ff00', 0.3, 0.08), 2);
+  const alpha = [...px].filter((_, i) => i % 4 === 3);
+  assert.deepEqual([alpha[0], alpha[1], alpha[2], alpha[4]], [0, 0, 255, 255], 'pure and darker green cleared; red and blue kept');
+  assert.ok(alpha[3] > 235, `white sits at the soft edge of the key, as in the render (${alpha[3]})`);
+  const blue = new Uint8ClampedArray([0, 0, 255, 255, 0, 255, 0, 255]);
+  keyPixels(blue, '#0000ff'); assert.deepEqual([blue[3], blue[7]], [0, 255]);
+});
+
 test('filter paths: an apostrophe and extra colons survive both parsing levels', () => {
   // On Windows the path gets a drive letter (with its own escaped colon) in front.
   const noDrive = value => value.replace(/^[A-Za-z]\\:/, '');

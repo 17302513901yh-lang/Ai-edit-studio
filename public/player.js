@@ -20,6 +20,22 @@ export function cssLook(options = {}, clip = {}) {
   return `contrast(${contrast.toFixed(3)}) saturate(${saturate.toFixed(3)}) brightness(${brightness.toFixed(3)})${look.gray ? ` grayscale(${s.toFixed(2)})` : ''}${hue ? ` hue-rotate(${hue.toFixed(1)}deg)` : ''}${sepia ? ` sepia(${sepia.toFixed(2)})` : ''}`;
 }
 
+/**
+ * Make the key colour transparent in RGBA pixels (in place). Works in the colour plane (U, V of BT.601), so shadows
+ * and highlights of the same green are removed too; returns how many pixels became fully transparent.
+ */
+export function keyPixels(data, key = '#00ff00', similarity = 0.3, blend = 0.08) {
+  const uv = (r, g, b) => [-0.169 * r - 0.331 * g + 0.5 * b, 0.5 * r - 0.419 * g - 0.081 * b];
+  const n = parseInt(String(key).replace('#', ''), 16), [ku, kv] = uv((n >> 16) & 255, (n >> 8) & 255, n & 255);
+  let cleared = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const [u, v] = uv(data[i], data[i + 1], data[i + 2]);
+    const diff = Math.sqrt(((u - ku) ** 2 + (v - kv) ** 2) / (255 * 255 * 2));
+    if (diff < similarity) { data[i + 3] = 0; cleared++; } else if (blend > 0 && diff < similarity + blend) data[i + 3] = Math.round(data[i + 3] * (diff - similarity) / blend);
+  }
+  return cleared;
+}
+
 export class Player {
   constructor({ videos, music, narration, stage, overlays, mediaUrl, onTime, onState, onClipChange }) {
     Object.assign(this, { videos, music, narration, stage, overlays, mediaUrl, onTime, onState, onClipChange });
@@ -316,16 +332,45 @@ export class Player {
     if (!el) return;
     const program = this.mode === 'program' && this.rows.length;
     const o = program ? (this.options.overlays ?? []).find(x => t >= x.at && t < x.at + (x.end - x.start)) : null;
-    if (!o) { if (!el.hidden) { el.hidden = true; el.pause(); } return; }
+    if (!o) { if (!el.hidden) { el.hidden = true; el.pause(); } this.keyLayer(null, el); return; }
     const url = new URL(this.mediaUrl('source', o.sourceIndex), location.href).href;
     if (el.src !== url) el.src = url;
-    el.className = `stage-layer ${o.mode} ${o.position}${o.key ? ' keyed' : ''}`;
+    el.className = `stage-layer ${o.mode} ${o.position}${o.key ? ' keyed-source' : ''}`;
+    this.keyLayer(o, el);
     el.style.setProperty('--layer-size', `${Math.round((o.size ?? 0.32) * 100)}%`);
     el.style.filter = this.liveLook ? cssLook(this.options, {}) : 'none';
     el.hidden = false;
     const want = o.start + (t - o.at);
     if (el.readyState >= 1 && Math.abs(el.currentTime - want) > (this.playing ? 0.3 : 0.04)) { try { el.currentTime = want; } catch { /* not seekable yet */ } }
     if (this.playing && el.paused) el.play().catch(() => {}); else if (!this.playing && !el.paused) el.pause();
+  }
+
+  /**
+   * Green screen in the monitor: the layer is drawn on a canvas with its key colour made transparent, the way the
+   * render's chromakey does it (distance in the colour plane; `keySimilarity` is fully clear, `keyBlend` the soft edge).
+   */
+  keyLayer(o, video) {
+    const canvas = this.keyEl ??= this.stage.querySelector('#stage-key');
+    if (!canvas) return;
+    if (!o?.key) { if (!canvas.hidden) canvas.hidden = true; cancelAnimationFrame(this.keyFrame); this.keyFrame = 0; return; }
+    canvas.className = `stage-layer ${o.mode} ${o.position} keyed`;
+    canvas.style.setProperty('--layer-size', `${Math.round((o.size ?? 0.32) * 100)}%`);
+    canvas.style.filter = video.style.filter;
+    canvas.hidden = false;
+    this.keyOf = o;
+    if (!this.keyFrame) { const loop = () => { this.keyFrame = canvas.hidden ? 0 : requestAnimationFrame(loop); this.drawKey(canvas, video); }; this.keyFrame = requestAnimationFrame(loop); }
+  }
+  drawKey(canvas, video) {
+    const o = this.keyOf;
+    if (!o || !video.videoWidth || video.readyState < 2) return;
+    // A small picture is enough for a preview and keeps the per-pixel loop cheap.
+    const w = Math.min(480, video.videoWidth), h = Math.max(2, Math.round(w * video.videoHeight / video.videoWidth));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    let image;
+    try { ctx.clearRect(0, 0, w, h); ctx.drawImage(video, 0, 0, w, h); image = ctx.getImageData(0, 0, w, h); } catch { return; }
+    keyPixels(image.data, o.key, o.keySimilarity ?? 0.3, o.keyBlend ?? 0.08);
+    ctx.putImageData(image, 0, 0);
   }
 
   /** Outlines of the hidden areas (blur, pixelate, box) that are active at this time. */
@@ -337,7 +382,7 @@ export class Player {
     if (root.dataset.key === key) return;
     root.dataset.key = key;
     root.replaceChildren(...active.map(g => {
-      const box = document.createElement('i'); box.className = g.mode ?? 'blur';
+      const box = document.createElement('i'); box.className = g.mode ?? 'blur'; box.dataset.index = String((this.options.regions ?? []).indexOf(g)); box.append(document.createElement('b'));
       Object.assign(box.style, { left: `${g.x * 100}%`, top: `${g.y * 100}%`, width: `${g.w * 100}%`, height: `${g.h * 100}%` });
       if (g.mode === 'box') box.style.background = g.color || '#000000';
       return box;

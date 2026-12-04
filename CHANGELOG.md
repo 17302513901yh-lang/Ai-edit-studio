@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **The editor has controls for the 0.13 picture features:** a layer can be a split screen (left, right, top or bottom half) or lose its green or blue background, "Hide part of the picture" adds blurred, pixelated or boxed areas with an outline in the monitor, and the Audio tab has "Sound as a waveform". All in English and Dutch.
+- **The editor has controls for the 0.13 picture features:** a layer can be a split screen (left, right, top or bottom half) or lose its green or blue background, "Hide part of the picture" adds blurred, pixelated or boxed areas that you drag and resize in the monitor, a green screen layer is keyed live in the monitor, and the Audio tab has "Sound as a waveform". Layers and hidden areas no longer need a selected shot. All in English and Dutch.
 - **Values outside their range are refused or reported instead of quietly replaced:**
   - a `transitionSeconds` longer than half of the shorter neighbouring shot gives a `warnings` entry on `studio_edit` that names the shot and the length the render uses;
   - `studio_comments {action:"add"}` refuses a `time` after the end of the edit (it used to be stored at another time);
