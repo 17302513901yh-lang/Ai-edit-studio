@@ -28,7 +28,8 @@ empty opening, an ending that fades into nothing.
 
 ## 3. Measure
 
-`studio_qc {projectId, exportId}` → must have `passed:true`. Targets:
+`studio_check {projectId, platform}` gives review, QC and platform rules in one answer: ship at `pass:true`, and apply
+each issue's `fix`. For one export in detail: `studio_qc {projectId, exportId}` → must have `passed:true`. Targets:
 
 | Measure | Target | Fix |
 | --- | --- | --- |

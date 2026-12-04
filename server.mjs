@@ -13,7 +13,8 @@ import { listProjects, createProject, getProject, projectView, saveProject, anal
   autoEditProject, transcribeProject, importTranscript, readTranscript, textEditProject, reframeProject, publishPack, publishFile, listBrands, saveBrand, applyBrand, speechInfo,
   studioEvents, listQueue, cancelQueued, waitProject, findClipsProject, qcExport, freezeFrame,
   renderRange, fitDurationProject, sectionsProject, searchTool, assembleProject, syncProject, multicamProject, exportTimelineProject, commentsProject, proxiesProject,
-  lutProject, colorMatchProject, stabilizeProject, musicFitProject, audioRepairProject, sfxProject, autoZoomProject, autoBrollProject, compareProject, musicProject, storyApply } from './src/studio.mjs';
+  lutProject, colorMatchProject, stabilizeProject, musicFitProject, audioRepairProject, sfxProject, autoZoomProject, autoBrollProject, compareProject, musicProject, storyApply,
+  retakesProject, censorProject, redactProject, scenesProject, checkProject, estimateProject, convertExport, localizeProject } from './src/studio.mjs';
 import { listRecipes, saveRecipe, getRecipe, startRecipe, recipeRun, listRuns } from './src/recipes.mjs';
 import { setupSpeech } from './src/transcribe.mjs';
 import { PLATFORMS } from './src/autoedit.mjs';
@@ -72,6 +73,8 @@ export function httpStatus(code) {
 
 function apiError(response, error) {
   const known = error instanceof StudioError;
+  // An unexpected error must leave a trace: INTERNAL_ERROR with an empty server.log cannot be debugged.
+  if (!known) console.error(`[${new Date().toISOString()}] INTERNAL_ERROR`, error?.stack ?? error);
   const code = known ? error.code : 'INTERNAL_ERROR';
   const status = known ? httpStatus(code) : 500;
   json(response, status, {
@@ -277,7 +280,7 @@ async function routeApi(request, response, url) {
     request.setTimeout(30 * 60_000);
     return json(response, 201, { ok: true, imported: await importFile(request, url.searchParams.get('name') ?? '') });
   }
-  const studioMatch = pathname.match(/^\/api\/studio\/projects\/([0-9a-f-]+)(?:\/(analyze|replan|export|media|silence|frame|edit|revision|history|diff|restore|insights|review|timeline|storyboard|beats|duplicate|style|captions|auto-edit|transcribe|transcript|text-edit|reframe|publish|publish-file|brand|find-clips|qc|wait|freeze|render-range|fit-duration|sections|search|assemble|sync|multicam|export-timeline|comments|proxies|lut|color-match|stabilize|music-fit|audio-repair|sfx|auto-zoom|auto-broll|compare|music))?(?:\/(source|thumbnail|export|filmstrip|storyboard|music|narration)\/([0-9a-f-]+))?$/);
+  const studioMatch = pathname.match(/^\/api\/studio\/projects\/([0-9a-f-]+)(?:\/(analyze|replan|export|media|silence|frame|edit|revision|history|diff|restore|insights|review|timeline|storyboard|beats|duplicate|style|captions|auto-edit|transcribe|transcript|text-edit|reframe|publish|publish-file|brand|find-clips|qc|wait|freeze|render-range|retakes|censor|redact|scenes|check|estimate|convert|localize|fit-duration|sections|search|assemble|sync|multicam|export-timeline|comments|proxies|lut|color-match|stabilize|music-fit|audio-repair|sfx|auto-zoom|auto-broll|compare|music))?(?:\/(source|thumbnail|export|filmstrip|storyboard|music|narration)\/([0-9a-f-]+))?$/);
   if (studioMatch) {
     const [, id, action, kind, key] = studioMatch;
     const by = client => { const c = String(client || '').trim(); return !c || c === 'editor' ? 'editor' : c === 'cli' ? 'agent' : c.slice(0, 40); };
@@ -307,6 +310,14 @@ async function routeApi(request, response, url) {
     if (method === 'POST') {
       const body = await readJsonBody(request, action === 'transcript' ? 12 * 1024 * 1024 : BODY_LIMIT);
       if (['edit', 'restore', 'analyze', 'replan', 'auto-edit', 'transcribe', 'transcript', 'text-edit', 'reframe', 'brand', 'fit-duration', 'sections', 'assemble', 'multicam', 'comments'].includes(action)) body.author ??= by(request.headers['x-studio-client']);
+      if (['retakes', 'censor', 'redact', 'scenes', 'localize'].includes(action)) {
+        body.author ??= by(request.headers['x-studio-client']);
+        const fn = { retakes: retakesProject, censor: censorProject, redact: redactProject, scenes: scenesProject, localize: localizeProject }[action];
+        return json(response, 200, { ok: true, ...(await fn(id, body)) });
+      }
+      if (action === 'check') { request.setTimeout(900_000); return json(response, 200, { ok: true, check: await checkProject(id, body) }); }
+      if (action === 'estimate') return json(response, 200, { ok: true, estimate: await estimateProject(id, body) });
+      if (action === 'convert') { request.setTimeout(900_000); return json(response, 201, { ok: true, ...(await convertExport(id, body)) }); }
       if (action === 'render-range') { const p = await renderRange(id, body); return json(response, 202, { ok: true, project: p, ...(p.job ? { job: p.job } : {}) }); }
       if (action === 'fit-duration') return json(response, 200, { ok: true, ...(await fitDurationProject(id, body)) });
       if (action === 'sections') return json(response, 200, { ok: true, ...(await sectionsProject(id, body)) });

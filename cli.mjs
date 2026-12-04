@@ -17,6 +17,17 @@ export function validatePort(value) {
   return port;
 }
 const API_TIMEOUT_MS = 35_000;
+/**
+ * Routes that measure or wait may take minutes: a long-poll lasts as long as the caller asked (plus a margin),
+ * and tools that decode media (QC, sync, music, colour match, …) get the 15 minutes the server allows them.
+ * One short timeout for everything made studio_wait and every longer tool fail with API_TIMEOUT after 35 s.
+ */
+const LONG_ROUTE = /\/(qc|check|sync|multicam|music|publish|stabilize|color-match|music-fit|audio-repair|convert|compare|transcript|find-clips|reframe|freeze|storyboard|lut|proxies|search)$|\/api\/agent\/|\/story\/apply$|\/recipes\/run$/;
+export function apiTimeoutMs(pathname, body) {
+  const route = String(pathname).split('?')[0];
+  if (/\/wait$/.test(route)) return (Math.max(1, Math.min(280, Number(body?.timeoutSeconds) || 120)) + 20) * 1000;
+  return LONG_ROUTE.test(route) ? 15 * 60_000 : API_TIMEOUT_MS;
+}
 const TERMINAL_JOB_STATUSES = new Set(['complete', 'failed', 'cancelled', 'canceled']);
 
 function serverPort() {
@@ -86,10 +97,10 @@ function boolFlag(value, fallback = false) {
   return !['0', 'false', 'nee', 'no', 'off'].includes(String(value).toLowerCase());
 }
 
-export async function api(pathname, { method = 'GET', body, start = true } = {}) {
+export async function api(pathname, { method = 'GET', body, start = true, timeoutMs = apiTimeoutMs(pathname, body) } = {}) {
   if (start) await ensureDaemon();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`${apiRoot()}${pathname}`, {
       method,
@@ -111,8 +122,8 @@ export async function api(pathname, { method = 'GET', body, start = true } = {})
     }
     return payload;
   } catch (error) {
-    if (error?.name === 'AbortError') {
-      throw new StudioError('API_TIMEOUT', `The local Studio API did not respond within ${API_TIMEOUT_MS / 1000} seconds.`, { cause: error });
+    if (error?.name === 'AbortError' || error?.cause?.code === 'UND_ERR_HEADERS_TIMEOUT') {
+      throw new StudioError('API_TIMEOUT', `The local Studio API did not respond within ${Math.round(timeoutMs / 1000)} seconds. The work may still be running: check with studio_get or studio_wait.`, { cause: error });
     }
     throw error;
   } finally {

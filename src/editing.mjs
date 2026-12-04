@@ -1,4 +1,5 @@
 import { normalizeSfx, normalizeAudioRepair } from './polish.mjs';
+import { normalizeRegions, normalizeBleeps, normalizeMaskWords } from './pro.mjs';
 import path from 'node:path';
 import { StudioError } from './paths.mjs';
 import { buildTrailerPlan } from './planner.mjs';
@@ -127,6 +128,10 @@ export function normalizeOptions(value = {}) {
     autoCaptions: flag(value.autoCaptions, false, 'Captions follow transcript'),
     lut: text(value.lut, 1000), lutStrength: bounded(value.lutStrength, 1, 0, 1, 'LUT strength'),
     progressBar: oneOf(value.progressBar, 'off', ['off', 'bottom', 'top'], 'Progress bar'),
+    waveform: oneOf(value.waveform, 'off', ['off', 'bottom', 'center', 'top'], 'Waveform'),
+    regions: (() => { try { return normalizeRegions(value.regions ?? []); } catch (e) { throw new StudioError('INVALID_REGION', e.message); } })(),
+    bleeps: (() => { try { return normalizeBleeps(value.bleeps ?? []); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); } })(),
+    maskWords: (() => { try { return normalizeMaskWords(value.maskWords ?? []); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); } })(),
     sfx: (() => { try { return normalizeSfx(value.sfx ?? []); } catch (e) { throw new StudioError('INVALID_SFX', e.message); } })(),
     audioRepair: (() => { try { return normalizeAudioRepair(value.audioRepair); } catch (e) { throw new StudioError('INVALID_AUDIO', e.message); } })(),
   };

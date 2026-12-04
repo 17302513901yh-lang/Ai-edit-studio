@@ -22,6 +22,8 @@ description: Polish talking-head, podcast, tutorial or interview footage with AI
    `studio_auto_broll {pool:[1,2,3], maxPerMinute:4}` (pool = source indices: add the B-roll files as sources in
    `studio_create`, named after what they show) puts cutaways where their names are said;
    `set_options {progressBar:"bottom"}` for long videos.
+   Repeated takes and false starts: `studio_retakes {projectId, revision, dryRun:true}`, read the list, then without
+   `dryRun`. Words that must not be heard: `studio_censor {projectId, revision, mode:"bleep"}`.
 6. Captions: `captionAnimation:"highlight"` (YouTube) or `"karaoke"` (vertical). Check reading speed in `studio_review`.
 7. Long video: `studio_sections {action:"suggest"}` → chapters; `studio_export_timeline {format:"chapters"}`.
 8. Quality gate, then render `landscape` (+ `vertical` cut via `studio_duplicate` + `studio_reframe {aspect:"9:16"}`).
