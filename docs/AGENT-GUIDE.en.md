@@ -1,4 +1,4 @@
-Follows AGENT-GUIDE.md as of version 0.12; the tool table and `add_overlay` follow version 0.13
+Follows AGENT-GUIDE.md as of version 0.12; `add_overlay` follows version 0.13 and the tool table version 0.14
 
 # AI Edit Studio — agent and vibe-editing interface (English)
 
@@ -60,7 +60,7 @@ are verified locally with a test client.
 
 ## Tools
 
-`studio_schema` is the source of truth. Call it first: it returns the current tool names, limits, edit operations, templates and time conventions for this version. The studio exposes the **same 67 tools with the same JSON schemas** through all four agent doors (MCP stdio, the JSON CLI, HTTP/OpenAPI and the plugins) — see `AGENTS.md` for how to connect. Everything below is the output of `node cli.mjs studio schema` on version 0.12.0. Tool names and option names are exact; ask the schema instead of inventing fields.
+`studio_schema` is the source of truth. Call it first: it returns the current tool names, limits, edit operations, templates and time conventions for this version. The studio exposes the **same 68 tools with the same JSON schemas** through all four agent doors (MCP stdio, the JSON CLI, HTTP/OpenAPI and the plugins) — see `AGENTS.md` for how to connect. Everything below is the output of `node cli.mjs studio schema` on version 0.12.0. Tool names and option names are exact; ask the schema instead of inventing fields.
 
 | Tool | What it does |
 | --- | --- |
@@ -127,6 +127,7 @@ are verified locally with a test client.
 | `studio_redact` | Blur, pixelate or box a rectangle of the picture for a timeline range (fixed in the frame, no tracking). |
 | `studio_scenes` | Cut a finished video back into its shots at the measured scene changes. |
 | `studio_check` | Ship gate: edit review, render QC and platform rules in one answer with pass, grade and a fix per issue. |
+| `studio_watch` | Director's review of the finished render (text placement and contrast, interface zones, dead air, cuts in words) and the finish loop that applies the fixes, renders and watches again. See [WATCH.md](WATCH.md). |
 | `studio_estimate` | Predicted render time, file size and disk need per format; nothing is rendered. |
 | `studio_convert` | Derive a GIF, animated WebP, MP3, M4A, WAV or poster JPEG from a finished render. |
 | `studio_localize` | Export caption lines for translation and import them into a copy of the project. |

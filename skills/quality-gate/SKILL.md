@@ -1,6 +1,6 @@
 ---
 name: quality-gate
-description: The delivery checklist for AI Edit Studio — review the edit, render a preview, inspect the REAL render, measure it with studio_qc (loudness, true peak, black/frozen picture, silences, duration) and only then render finals and report. Use before saying any video is done, when a render "looks wrong", or when a client/creator needs a deliverable they can post as-is.
+description: The delivery checklist for AI Edit Studio — review the edit, render a preview, inspect the REAL render, measure it with studio_qc (loudness, true peak, black/frozen picture, silences, duration), let studio_watch watch and fix it (unreadable text, text under the app's buttons, dead air, cuts inside a word) and only then render finals and report. Use before saying any video is done, when a render "looks wrong", or when a client/creator needs a deliverable they can post as-is.
 ---
 
 # Quality gate — nothing is "done" before it passes
@@ -27,6 +27,11 @@ right ~15 % on TikTok/Reels), captions covering faces, logo over captions, wrong
 empty opening, an ending that fades into nothing.
 
 ## 3. Measure
+
+You cannot watch the render, so let the studio do it: `studio_watch {projectId, platform}` measures where every text
+and caption lands, the contrast behind it, the app's interface zones, dead air and (with a transcript) cuts inside a
+word or sentence. `studio_watch {projectId, action:"fix", revision, platform}` applies the safe fixes, renders and
+watches again; then `studio_wait` and `studio_watch {action:"report", image:true}` for the before/after sheet.
 
 `studio_check {projectId, platform}` gives review, QC and platform rules in one answer: ship at `pass:true`, and apply
 each issue's `fix`. For one export in detail: `studio_qc {projectId, exportId}` → must have `passed:true`. Targets:

@@ -222,6 +222,14 @@ fieldset{border:1px solid var(--edge);border-radius:9px;padding:10px;margin:0 0 
 .issue-item .acts{display:flex;gap:6px;margin-top:6px}.issue-item .acts button{font-size:11px;padding:3px 8px}
 .issue-item.ok{border-left-color:var(--ok)}
 
+/* Watch the render */
+.watch-result{display:grid;gap:8px;margin-top:8px}
+.watch-verdict{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;border:1px solid var(--edge);border-radius:9px;padding:8px 10px;background:var(--panel-2)}
+.watch-grade{font-size:15px;font-weight:700;border-radius:6px;padding:2px 8px;background:#253035;white-space:nowrap}
+.watch-grade.good{color:var(--ok)}.watch-grade.mid{color:var(--warn)}.watch-grade.bad{color:var(--danger)}
+.watch-sheet{width:100%;border-radius:7px;border:1px solid var(--edge);display:block}
+.watch-fixed{margin:0;padding-left:18px;font-size:12px;color:#c9d1cf;display:grid;gap:2px}
+
 /* Exports, history, feed */
 .exports{display:grid;gap:8px}.export-card{border:1px solid var(--edge);border-radius:9px;padding:9px;background:var(--panel-2);display:grid;gap:4px}
 .export-card small{color:var(--muted)}.export-card .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}.export-card .acts button{font-size:11px;padding:4px 8px}

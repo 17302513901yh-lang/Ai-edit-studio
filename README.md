@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/site/assets/icon.png" alt="AI Edit Studio icon" width="96" height="96"></p>
 
-# AI Edit Studio — Director 0.13
+# AI Edit Studio — Director 0.14
 <p align="center"><b>Your footage. Your story. Your studio.</b><br>A local-first video editor for creators and their AI agents.</p>
 <p align="center"><a href="https://laaielichter.github.io/Ai-edit-studio/">Project website</a> · <a href="#install-and-start-windows-beta">Get started</a> · <a href="docs/INTEGRATIONS.md">Connect your agent</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
 
@@ -11,7 +11,7 @@
 ## One studio. Your final cut.
 
 A **local-first video editor** for creators, game developers and their agents. One engine with a
-pro timeline for people and the same 67 tools for agents (MCP, HTTP/OpenAPI, CLI). Your footage never
+pro timeline for people and the same 68 tools for agents (MCP, HTTP/OpenAPI, CLI). Your footage never
 leaves your machine; originals are only read.
 
 *Formerly Game Trailer Studio. Existing projects, storage paths, `GAME_TRAILER_STUDIO_*` settings and the
@@ -19,6 +19,34 @@ leaves your machine; originals are only read.
 [docs/README.nl.md](docs/README.nl.md). Hindi quick start: [docs/README.hi.md](docs/README.hi.md).*
 
 ## What it does
+
+**New in 0.14 — watch and fix**
+
+- **The director's review of the finished render** (`studio_watch`) — an agent cannot see or hear its own result, so
+  the studio watches and listens for it. Every text and a sample of the captions are drawn again exactly as the render
+  draws them, at the render's own size, so their real place is known. It reports:
+  - text and captions that are hard to read against the picture behind them (a measured contrast ratio);
+  - text and captions under the interface of TikTok, Reels, Shorts and Stories (9:16 renders), text over captions,
+    letters cut off at the edge and text that is on screen too briefly to read;
+  - dead air in the final mix and a chopped-off ending;
+  - with a transcript, a cut inside a spoken word and an ending in the middle of a sentence.
+
+  Each issue has a time and, where one exists, a fix marked `safe` or `creative`. Everything `studio_check` reports is
+  in the same answer, with one score and grade.
+- **The finish loop** (`action:"fix"`) — a draft render, watch, the fixes of that pass as one revision, render and watch
+  again, until nothing fixable is left (3 passes by default, at most 5). A pass that lowers the score is taken back and
+  a fix is never tried twice. It ends with the final render, a before/after contact sheet and the `studio_restore`
+  call that undoes the whole loop. `dryRun:true` shows the plan first.
+- **Safe means safe** — on its own the loop removes no footage but measured silence, reorders nothing and moves no cut
+  except out of a spoken word or to let the last sentence finish; it may move a text or the captions, put them on a
+  box or keep a text up longer. Snapping cuts to
+  the beat, deleting or trimming a shot for another reason, a fade-out, or a silence cut that a voice-over, a later
+  text or layer, or another shot of the same footage depends on are creative: applied only with `apply:"all"`.
+- **In the editor and the terminal** — the Check tab has **Watch the render** (*Watch the last render* with a *Go to*
+  and a fix button per issue, and *Watch and fix*); `node cli.mjs studio watch --action fix --wait` follows the loop.
+- **Limits** — measurements, not taste. Up to 12 texts and 6 caption cues per render; the fixed opening title, end
+  title and label are not measured; Shorts and Stories use a generic centred safe box, not the apps' own buttons.
+  Guide: [docs/WATCH.md](docs/WATCH.md).
 
 **New in 0.13 — retakes, censor, split screen, green screen and a ship gate**
 
@@ -156,7 +184,7 @@ leaves your machine; originals are only read.
 One call from footage to renders: `studio_auto_edit`. Text-based editing: `studio_transcribe`, `studio_transcript`,
 `studio_text_edit`. Plus `studio_reframe`, `studio_publish_pack`, `studio_brand`. Atomic `studio_edit` batches on stable clip ids (with `dryRun`), `studio_timeline` + `studio_storyboard`
 to see the edit, `studio_review` with machine-applicable fixes, beats, highlights, styles, caption
-import, history/diff/restore, duplicate and render. Before delivery: `studio_check` (ship at `pass:true`).
+import, history/diff/restore, duplicate and render. Before delivery: `studio_check` (ship at `pass:true`), or `studio_watch {action:"fix"}` to have the render watched and repaired first.
 Every agent change is a revision with the agent's name.
 
 ## Install and start (Windows beta)

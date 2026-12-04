@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.14.0 — watch and fix: studio_watch (68 tools)
+
+- **`studio_watch` watches and listens to the finished render and repairs what it finds (68 tools).** An agent cannot
+  see or hear its own result, so it ships white titles on white walls, text under the app's buttons, dead air and
+  words cut in half. `studio_watch` measures them in the file:
+  - every text and a sample of the captions are drawn again exactly as the render draws them (same style, line
+    breaks and font; drawtext and libass) on a blank frame, so their real place is known; the picture behind the
+    letters gives a contrast ratio (`TEXT_LOW_CONTRAST`, `CAPTIONS_LOW_CONTRAST`);
+  - the interface zones of TikTok, Reels, Shorts and Stories on 9:16 (`TEXT_IN_UI_ZONE`, `CAPTIONS_IN_UI_ZONE`), text
+    over captions, text that runs out of the picture and text that is up too briefly to read;
+  - dead air in the final mix with its times (`DEAD_AIR`) and a chopped-off ending (`ABRUPT_END`);
+  - with a transcript, a cut inside a spoken word (`CUT_MID_WORD`) and an ending in the middle of a sentence
+    (`ENDS_MID_SENTENCE`);
+  - on top of everything `studio_check` reports, in one score and grade.
+
+  Each issue has a time and, where one exists, `fix.operations` for `studio_edit`, marked `auto:"safe"` or
+  `"creative"`. `action:"fix"` runs the closed loop as a job: a draft render, watch, the fixes of the pass as one
+  revision, render and watch again, until nothing fixable is left (at most `maxPasses`). A pass that lowers the score
+  is taken back, a fix is never tried twice, and the loop ends with the final render, a before/after contact sheet
+  and the `studio_restore` call that undoes it. `dryRun:true` shows the plan. Also `node cli.mjs studio watch …`, the
+  **Watch the render** panel in the editor's Check tab and the guide [docs/WATCH.md](docs/WATCH.md).
+
+  `auto:"safe"` never snaps the cuts to the beat and never trims a shot except to move a cut out of a word or to let
+  the last sentence finish; a dead-air cut is creative when a voice-over is on the timeline or another shot plays the
+  same footage. A loop that a restart cut off reports `status:"interrupted"` with its `undo`. `studio_watch` needs a
+  running Studio 0.14 or later (older ones answer `RESTART_REQUIRED`).
+
 ## 0.13.0 — retakes, censor, split screen, green screen and a ship gate (67 tools)
 
 Editor and stricter values:

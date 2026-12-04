@@ -1,7 +1,7 @@
 # AI Edit Studio — agent quickstart (English)
 
 AI Edit Studio is a **local-first video editor** (Windows beta; Node 20+ and FFmpeg). One engine,
-four doors for agents, all exposing the **same 67 tools with the same JSON schemas**:
+four doors for agents, all exposing the **same 68 tools with the same JSON schemas**:
 
 | Door | How | Best for |
 | --- | --- | --- |
@@ -17,6 +17,17 @@ four doors for agents, all exposing the **same 67 tools with the same JSON schem
 Set up every agent app at once: `node cli.mjs install` (see INSTALL.md). The server listens on `http://127.0.0.1:32146` (env `GAME_TRAILER_STUDIO_PORT`). CLI and MCP start
 the hidden daemon when needed; HTTP callers start it with `node server.mjs` or the start script.
 Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your name on every revision.
+
+## New in 0.14 — watch and fix (68 tools)
+
+- `studio_watch {projectId, platform?, exportId?}` watches and listens to the finished render: text and caption
+  contrast, the TikTok/Reels/Shorts/Story interface zones (9:16 only), text over captions, text out of the frame or up
+  too briefly, `DEAD_AIR`, `ABRUPT_END`, and with a transcript `CUT_MID_WORD` and `ENDS_MID_SENTENCE`. It includes
+  everything `studio_check` reports, in one score and grade.
+- `{action:"fix", revision, apply?:"safe"|"all", maxPasses?}` runs the finish loop as a job; `studio_wait`, then
+  `{action:"report", image:true}` → `passes`, `fixed`, `remaining`, the final `file`, a before/after sheet and `undo`.
+- Limits: at most 12 texts and 6 caption cues per render; the fixed `title`, `endTitle` and `label` are not measured.
+  Details below in [Watch and fix](#watch-and-fix-studio_watch) and in [docs/WATCH.md](docs/WATCH.md).
 
 ## New in 0.13 — retakes, censor, split screen, green screen and a ship gate (67 tools)
 
@@ -123,6 +134,25 @@ Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your n
   transcripts), `captionCase` (`upper`), `voiceEnhance` (`off`/`light`/`strong`), `loudnessTarget` (−24…−9 LUFS, default
   −14, or `"off"`), `overlays`.
 
+## Watch and fix (`studio_watch`)
+
+`studio_check` says whether the file is sound. `studio_watch` looks and listens: where each text and caption lands in
+the finished render, the contrast of the picture behind it, the interface zones of TikTok, Reels, Shorts and Stories,
+text over captions, dead air, a chopped-off ending, cuts inside a word and an ending mid-sentence (with a transcript).
+Every issue has a `time` and, where one exists, `fix.operations` with `auto:"safe"|"creative"`.
+
+```text
+studio_watch {projectId, platform:"tiktok"}                          → the report (read only)
+studio_watch {projectId, action:"fix", revision, platform:"tiktok"}  → the loop as a job: watch → fix → render → watch
+studio_wait  {projectId}
+studio_watch {projectId, action:"report", image:true}               → passes, fixed, remaining, before/after sheet, undo
+```
+
+Safe fixes are applied without asking; creative ones (delete, move or trim a shot, snap the cuts to the beat, a fade,
+a silence cut under a voice-over or before a text, marker, effect or layer, or in footage another shot also plays)
+only with `apply:"all"`. One revision per pass, a pass that lowers the score is
+taken back, `dryRun:true` shows the plan. Needs a running Studio 0.14 or later. Guide: [docs/WATCH.md](docs/WATCH.md).
+
 ## Fastest path (Director mode)
 
 ```text
@@ -130,6 +160,7 @@ studio_create {name, inputs:[...]}                    → projectId
 studio_auto_edit {projectId, platform:"tiktok", hookText:"WAIT FOR IT", cta:"Follow for part 2", render:true}
 studio_wait {projectId, until:"idle"}                   → repeat until idle (no polling loops)
 studio_check {projectId, platform:"tiktok"}             → pass, grade and a fix per issue
+studio_watch {projectId, action:"fix", revision, platform:"tiktok"} → watches the render and repairs what it finds (then studio_wait)
 studio_storyboard {projectId, exportId}                → look at the real render
 studio_publish_pack {projectId, title:"…"}             → thumbnails, covers, SRT/VTT, chapters, post drafts
 ```

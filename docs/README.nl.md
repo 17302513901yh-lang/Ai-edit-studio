@@ -5,11 +5,40 @@ opslagpaden, `GAME_TRAILER_STUDIO_*`-instellingen en `Start-Game-Trailer-Studio.
 blijven ongewijzigd werken. CLI en agents accepteren ook een nog draaiende server
 met de oude naam. De GitHub-repository is niet hernoemd.
 
-## Director 0.13 — retakes, piep, split screen, green screen en een eindcontrole
+## Director 0.14 — kijken en herstellen
 
-De nieuwste versie: 67 tools voor agents (MCP, HTTP/OpenAPI, CLI) en dezelfde functies in de editor. Alles tussen 0.4.1
-en 0.13 (Director-modus, monteren via tekst, geanimeerde ondertitels, lange montages, muziek-engine, story-documenten)
+De nieuwste versie: 68 tools voor agents (MCP, HTTP/OpenAPI, CLI) en dezelfde functies in de editor. Alles tussen 0.4.1
+en 0.12 (Director-modus, monteren via tekst, geanimeerde ondertitels, lange montages, muziek-engine, story-documenten)
 staat in de Engelse [README](../README.md) en de [changelog](../CHANGELOG.md).
+
+- **De eindredactie van de render zelf** (`studio_watch`): een agent kan zijn eigen resultaat niet zien of horen, dus
+  kijkt en luistert de studio mee. Elke tekst en een steekproef van de ondertitels worden opnieuw getekend precies
+  zoals de render ze tekent, op het formaat van de render, zodat hun echte plek bekend is. Het meldt:
+  - tekst en ondertitels die slecht leesbaar zijn tegen het beeld erachter (een gemeten contrastverhouding);
+  - tekst en ondertitels onder de knoppen en teksten van TikTok, Reels, Shorts en Stories (bij 9:16), tekst over de
+    ondertitels, letters die van het beeld vallen en tekst die te kort in beeld is om te lezen;
+  - stiltes in de eindmix en een afgekapt einde;
+  - met een transcript: een snede midden in een gesproken woord en een einde midden in een zin.
+
+  Elk probleem heeft een tijd en, waar die bestaat, een oplossing die `safe` of `creative` heet. Alles wat
+  `studio_check` meldt zit in hetzelfde antwoord, met één score en cijfer.
+- **De herstelronde** (`action:"fix"`): een proefrender, kijken, de oplossingen van die ronde als één revisie,
+  opnieuw renderen en kijken, tot er niets meer te herstellen valt (standaard 3 rondes, hooguit 5). Een ronde die de
+  score verlaagt wordt teruggedraaid en geen oplossing wordt twee keer geprobeerd. Aan het eind: de eindrender, een
+  voor/na-overzicht en de `studio_restore`-aanroep die de hele ronde ongedaan maakt. `dryRun:true` toont eerst het plan.
+- **Veilig is veilig:** uit zichzelf haalt de ronde geen beeld weg behalve gemeten stilte, verschuift niets en verzet
+  geen snede, behalve uit een gesproken woord of om de laatste zin af te laten maken; een tekst of de ondertitels mag
+  hij verplaatsen, op een vlak zetten of langer laten staan. Knippen op de beat, een shot om een andere reden
+  verwijderen of inkorten, een uitfade, of een stilte knippen waar een voice-over, een latere tekst of laag, of een
+  ander shot van hetzelfde materiaal van afhangt, zijn `creative`: alleen met `apply:"all"`.
+- **In de editor en de terminal:** het tabblad Check heeft **Bekijk de render** (*Bekijk de laatste render*, met per
+  probleem *Ga naar* en een herstelknop, en *Bekijk en herstel*); `node cli.mjs studio watch --action fix --wait`
+  volgt de ronde.
+- **Grenzen:** metingen, geen smaak. Hooguit 12 teksten en 6 ondertitelregels per render; de vaste openingstitel,
+  eindtitel en het label worden niet gemeten; voor Shorts en Stories geldt een algemeen veilig vlak in het midden, niet
+  de echte knoppen van de app. Handleiding (Engels): [WATCH.md](WATCH.md).
+
+## Director 0.13 — retakes, piep, split screen, green screen en een eindcontrole
 
 - **Retakes** (`studio_retakes`): herhaalde takes, valse starts en haperingen worden in het transcript gevonden en in
   één stap verwijderd; de laatste take blijft staan (of de eerste). Met `dryRun` zie je eerst de lijst.

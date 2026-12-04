@@ -22,7 +22,7 @@ const API_TIMEOUT_MS = 35_000;
  * and tools that decode media (QC, sync, music, colour match, …) get the 15 minutes the server allows them.
  * One short timeout for everything made studio_wait and every longer tool fail with API_TIMEOUT after 35 s.
  */
-const LONG_ROUTE = /\/(qc|check|sync|multicam|music|publish|stabilize|color-match|music-fit|audio-repair|convert|compare|transcript|find-clips|reframe|freeze|storyboard|lut|proxies|search)$|\/api\/agent\/|\/story\/apply$|\/recipes\/run$/;
+const LONG_ROUTE = /\/(qc|check|watch|sync|multicam|music|publish|stabilize|color-match|music-fit|audio-repair|convert|compare|transcript|find-clips|reframe|freeze|storyboard|lut|proxies|search)$|\/api\/agent\/|\/story\/apply$|\/recipes\/run$/;
 export function apiTimeoutMs(pathname, body) {
   const route = String(pathname).split('?')[0];
   if (/\/wait$/.test(route)) return (Math.max(1, Math.min(280, Number(body?.timeoutSeconds) || 120)) + 20) * 1000;

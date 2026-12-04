@@ -40,6 +40,7 @@ Start every diagnosis with `studio_doctor` (FFmpeg/ffprobe, encoder, data root, 
 - **Vertical crop cuts the subject**: reframe follows motion, not faces → `set {focusX, focusY}` on that clip, or
   `framing:"fit"` (whole frame on a blurred background).
 - **Is it ready to post?** `studio_check {projectId, platform}` → `pass`, grade and a fix per issue.
+- **Text unreadable, covered by the app's buttons, dead air, a word cut in half?** `studio_watch {projectId, platform}` finds it in the render; `action:"fix"` repairs it.
 - **A long render**: `studio_estimate` first, then `studio_render` and `studio_wait` (never a polling loop).
 - **Too quiet / too loud on the platform**: `studio_qc`; target −14 LUFS, true peak ≤ −1.
 - **Preview in the browser looks different**: the FFmpeg render is leading; judge the export (`studio_storyboard {exportId}`).
