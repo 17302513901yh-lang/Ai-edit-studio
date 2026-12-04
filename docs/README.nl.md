@@ -5,6 +5,38 @@ opslagpaden, `GAME_TRAILER_STUDIO_*`-instellingen en `Start-Game-Trailer-Studio.
 blijven ongewijzigd werken. CLI en agents accepteren ook een nog draaiende server
 met de oude naam. De GitHub-repository is niet hernoemd.
 
+## Director 0.13 — retakes, piep, split screen, green screen en een eindcontrole
+
+De nieuwste versie: 67 tools voor agents (MCP, HTTP/OpenAPI, CLI) en dezelfde functies in de editor. Alles tussen 0.4.1
+en 0.13 (Director-modus, monteren via tekst, geanimeerde ondertitels, lange montages, muziek-engine, story-documenten)
+staat in de Engelse [README](../README.md) en de [changelog](../CHANGELOG.md).
+
+- **Retakes** (`studio_retakes`): herhaalde takes, valse starts en haperingen worden in het transcript gevonden en in
+  één stap verwijderd; de laatste take blijft staan (of de eerste). Met `dryRun` zie je eerst de lijst.
+- **Woorden wegpiepen** (`studio_censor`): woorden uit een ingebouwde lijst (Engels, Nederlands) of je eigen lijst
+  krijgen een piep of worden gedempt, en staan met sterretjes in ingebrande ondertitels, SRT/VTT en publicatieteksten.
+- **Deel van het beeld verbergen** (`studio_redact`): een gezicht, kenteken of naam vervagen, pixelen of afdekken
+  voor een deel van de montage. In de editor sleep je het vlak in de monitor. Het vlak staat vast in beeld (geen volgen).
+- **Split screen en green screen:** een laag kan de linker-, rechter-, boven- of onderhelft van het beeld vullen, of
+  zijn groene of blauwe achtergrond kwijtraken; de monitor toont dat live.
+- **Geluid als golfvorm:** een audiogram voor podcasts en spraakfragmenten, in je accentkleur (tabblad Audio).
+- **Eindcontrole** (`studio_check`): één controle vóór oplevering. De montagereview, de gemeten render en de regels
+  van een platform (TikTok, Reels, Shorts, story, feed, YouTube, X, LinkedIn, WhatsApp, podcast: lengte, beeldverhouding,
+  bestandsgrootte, luidheid) geven `pass`, een cijfer van AAA tot C en per probleem een oplossing.
+- **Voor en na de render:** `studio_estimate` voorspelt rendertijd, bestandsgrootte en schijfruimte per formaat;
+  `studio_convert` maakt een GIF, geanimeerde WebP, MP3, M4A, WAV of posterbeeld van een render.
+- **Kant-en-klare video terug naar shots** (`studio_scenes`): knipt een al gemonteerde video op de gemeten scènewissels.
+- **Sjablonen met variabelen:** `{{naam}}` in een story, een lijst van maximaal 25 rijen, één video per rij.
+  **Vertaalde ondertitels** (`studio_localize`) komen in een kopie van het project, vervangen of tweetalig.
+- **Waarden buiten het bereik worden geweigerd of gemeld** in plaats van stil vervangen: een overgang langer dan de
+  helft van het kortste buurshot, een opmerking na het einde van de montage, muziekdrops buiten de muziek, een
+  camera die twee keer in de lijst staat.
+- **Voor agents:** antwoorden bevatten een korte projectsamenvatting in plaats van het hele project,
+  `AI_EDIT_STUDIO_TOOLS=core` geeft een korte MCP-toollijst, en leesacties wachten niet meer achter een lange `studio_wait`.
+
+Het npm-pakket kan een release achterlopen op GitHub: `npm view ai-edit-studio version` laat zien wat npm levert. De
+[nieuwste release](https://github.com/laaielichter/Ai-edit-studio/releases/latest) en een checkout van de broncode zijn altijd actueel.
+
 ## Director 0.4.1 — van socials tot vlogs en korte films
 
 Bovenop 0.4 (hieronder), dezelfde lokale engine:

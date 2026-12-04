@@ -1,10 +1,22 @@
-Follows README version 0.12 (Director 0.12) · यह अनुवाद README संस्करण 0.12 पर आधारित है।
+Follows README version 0.13 (Director 0.13) · यह अनुवाद README संस्करण 0.13 पर आधारित है।
 
 # AI Edit Studio — त्वरित शुरुआत
 
 ## एक स्टूडियो। आपका फ़ाइनल कट।
 
 AI Edit Studio क्रिएटर्स, गेम डेवलपर्स और उनके एजेंट्स के लिए एक **लोकल-फ़र्स्ट वीडियो एडिटर** है। एक ही इंजन: लोगों के लिए प्रो टाइमलाइन, और एजेंट्स के लिए वही 67 टूल्स (MCP, HTTP/OpenAPI, CLI)। आपकी फ़ुटेज कभी आपकी मशीन से बाहर नहीं जाती; मूल फ़ाइलों में कोई बदलाव नहीं किया जाता।
+
+## 0.13 में नया
+
+- **Retakes** (`studio_retakes`): दोहराए गए टेक, ग़लत शुरुआत और अटकन ट्रांसक्रिप्ट में खोजकर एक ही स्टेप में हटाए जाते हैं; आख़िरी टेक रहता है।
+- **Censor** (`studio_censor`): चुने हुए शब्दों पर बीप या म्यूट लगता है, और कैप्शन व SRT/VTT फ़ाइलों में वे स्टार (`*`) से दिखते हैं।
+- **तस्वीर का हिस्सा छिपाएँ** (`studio_redact`): चेहरा, नंबर प्लेट या नाम को एडिट के किसी हिस्से के लिए blur, pixelate या box करें। यह क्षेत्र फ़्रेम में स्थिर रहता है (ट्रैकिंग नहीं)।
+- **Split screen और green screen**: कोई लेयर फ़्रेम का बायाँ, दायाँ, ऊपरी या निचला आधा हिस्सा ले सकती है, या उसका हरा/नीला बैकग्राउंड हटाया जा सकता है।
+- **Waveform**: पॉडकास्ट और वॉइस क्लिप के लिए आवाज़ को waveform के रूप में दिखाएँ।
+- **Ship gate** (`studio_check`): डिलीवरी से पहले एक जाँच — एडिट review, रेंडर की माप और प्लैटफ़ॉर्म के नियम (लंबाई, aspect, फ़ाइल साइज़, loudness) मिलकर `pass`, AAA से C तक का ग्रेड और हर समस्या का fix देते हैं।
+- सीमा से बाहर के मान अब चुपचाप बदले नहीं जाते; उन्हें अस्वीकार किया जाता है या `warnings` में बताया जाता है।
+
+पूरी सूची: [README](../README.md) और [CHANGELOG](../CHANGELOG.md)।
 
 ## इंस्टॉल करें और शुरू करें (Windows beta)
 
@@ -17,6 +29,8 @@ ai-edit-studio serve        # starts the editor on http://127.0.0.1:32146
 ```
 
 किसी एजेंट के लिए MCP server के रूप में, पहले कुछ इंस्टॉल किए बिना: `claude mcp add ai-edit-studio -- npx -y ai-edit-studio mcp` (यही कमांड Cursor, Claude Desktop और Codex configs में भी काम करती है)।
+
+npm पैकेज GitHub से एक रिलीज़ पीछे हो सकता है: `npm view ai-edit-studio version` बताता है कि npm कौन-सा संस्करण देता है। [नवीनतम रिलीज़](https://github.com/laaielichter/Ai-edit-studio/releases/latest) और source checkout हमेशा ताज़ा रहते हैं।
 
 **सोर्स (source) से चलाने पर**, सेटअप जाँचने के लिए: `node cli.mjs doctor`। यह FFmpeg, encoder, storage और (वैकल्पिक) speech engine को जाँचता है।
 
