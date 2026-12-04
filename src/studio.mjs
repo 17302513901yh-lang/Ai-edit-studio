@@ -29,7 +29,12 @@ import { syncSources } from './sync.mjs';
 import { sectionSpans, suggestSections, oneSectionPerShot } from '../public/edit-ops.js';
 import { qcFile } from './qc.mjs';
 import { compileStory, storySummary, renderGeneratedScene } from './story.mjs';
-import { findRetakes, CENSOR_LISTS, censorSet, findCensorRanges, maskWord, timelineRanges, normalizeRegions, sceneShots, shipCheck, PLATFORM_SPECS, estimateRender, storyVariables, fillStory, localizeCaptions } from './pro.mjs';
+import { speechCuts, audioEnvelope, listen, soundIssues, watchPicture, planFixes, fixKind, verdictWith, proofSheet, SAFE_ZONES } from './watch.mjs';
+import { fontFamily } from './captions-ass.mjs';
+import { inspectFfmpeg } from './ffmpeg.mjs';
+import { normalizeTexts } from '../public/edit-ops.js';
+import { normalizeCaptions } from '../public/captions.js';
+import { findRetakes, CENSOR_LISTS, censorSet, findCensorRanges, maskWord, timelineRanges, normalizeRegions, sceneShots, shipCheck, PLATFORM_SPECS, gradeOf, estimateRender, storyVariables, fillStory, localizeCaptions } from './pro.mjs';
 import { mapCaptions } from '../public/captions.js';
 import { composeToFile, styleList, MOODS, MUSIC_ENGINE_VERSION, providerStatus, saveProviderKey, providerPrompt, elevenLabsCompose } from './music/index.mjs';
 
@@ -42,6 +47,7 @@ const recentJobs = [];
 
 const ROOT = path.join(DATA_ROOT, 'studio');
 const active = new Set(['analyzing', 'rendering', 'previewing']);
+const ACTIVE = active;
 const cache = new Map();
 let busy = false;
 const idPattern = /^[0-9a-f-]{36}$/;
@@ -521,8 +527,10 @@ export async function musicBeats(id, request = {}) {
 }
 
 /** Atomic batch of edit operations with revision guard; dryRun previews without saving. */
-export async function editProject(id, request = {}) {
+export async function editProject(id, request = {}, { engine = false } = {}) {
   const project = await getProject(id);
+  // engine: a running job of this project (the finish loop) changes its own edit between two renders
+  const active = engine ? new Set() : ACTIVE;
   if (active.has(project.status)) throw new StudioError('PROJECT_BUSY', 'Wait until this production has finished.');
   if (request.revision === undefined || request.revision === null) throw new StudioError('INVALID_ARGUMENTS', `revision is required for a change: pass the current revision (${project.revision}).`);
   if (request.revision !== project.revision) throw new StudioError('REVISION_CONFLICT', `Project changed elsewhere: it is at revision ${project.revision}, you sent ${request.revision}. Read it again (studio_get or studio_timeline) before retrying.`);
@@ -573,7 +581,7 @@ export async function editProject(id, request = {}) {
     return { project: publicProject(project), unchanged: true, ...(captionsWarnings.length ? { warnings: captionsWarnings } : {}), diff, review: { score: review.score, counts: review.counts, top: review.issues.slice(0, 5) } };
   }
   Object.assign(project, { options, plan, captionsDropped: captionsLimit.dropped, captionsDroppedSources: captionsLimit.sources,
-    revision: project.revision + 1, status: 'draft', progress: 0, message: request.summary || diff.summary });
+    revision: project.revision + 1, ...(engine ? {} : { status: 'draft', progress: 0 }), message: request.summary || diff.summary });
   await recordRevision(project, before, { by: request.author, summary: request.summary });
   await persist(project);
   return { project: publicProject(project), ...(captionsWarnings.length ? { warnings: captionsWarnings } : {}),
@@ -1298,14 +1306,19 @@ export async function qcExport(id, request = {}) {
   if (!item) throw new StudioError('EXPORT_NOT_FOUND', 'No export found. Render a preview or export first.');
   if (item.format === 'stems') throw new StudioError('INVALID_EXPORT', 'Quality control checks video renders; stems are WAV files for mixing.');
   safeResolveWithin(folder(id), path.relative(folder(id), item.output));
+  const result = await qcItem(project, item);
+  await persist(project);
+  return { exportId: item.id, format: item.format, revision: item.revision, ...result };
+}
+/** Measure one export and remember the outcome on it (no engine check: the finish loop measures its own renders). */
+async function qcItem(project, item) {
   const preset = EXPORT_PRESETS[item.format];
   // A range render lasts as long as its range, a comparison has its own length: only a full render is held to the edit's length.
   const plan = item.range ? Math.max(0, Number(item.range.to) - Number(item.range.from)) || null : item.format === 'compare' ? null : project.plan && item.revision === project.revision ? project.plan.actualDuration : null;
   const result = await qcFile(item.output, { expectedDuration: plan == null ? undefined : plan + (item.introSeconds ?? 0) + (item.outroSeconds ?? 0), maxBytes: preset?.maxBytes,
     loudnessTarget: project.options.loudnessTarget ?? -14, fadeIn: project.options.fadeIn, fadeOut: project.options.fadeOut, hasStills: project.sources.some(s => s.still) });
   item.qc = { score: result.score, passed: result.passed, loudness: result.loudness, truePeak: result.truePeak, issues: result.issues.length, at: new Date().toISOString() };
-  await persist(project);
-  return { exportId: item.id, format: item.format, revision: item.revision, ...result };
+  return result;
 }
 
 /** Freeze frame: grab the frame under the playhead, add it as a still source and insert it there. */
@@ -2345,6 +2358,246 @@ export async function checkProject(id, request = {}) {
     measured: { duration: qc.duration, width: qc.width, height: qc.height, bytes: qc.bytes, loudness: qc.loudness, truePeak: qc.truePeak, blackSegments: qc.blackSegments, frozenSegments: qc.frozenSegments, silences: qc.silences } } : {}),
     edit: { duration: review.duration, clips: review.clipCount, reviewScore: review.score, hook: review.hook?.score ?? null }, ...verdict,
     note: 'Measured signals, not taste: a pass says the file is technically sound and fits the platform. Look at frames of the render (studio_storyboard {exportId}) before you call it done.' };
+}
+
+// ---------------------------------------------------------------------------
+// studio_watch: the director's review of the finished render, and the finish loop
+// (watch → apply the fixes → render again → watch again, bounded, with a before/after sheet).
+
+const WATCH_PLATFORMS = Object.keys(PLATFORM_SPECS);
+const clampNumber = (v, a, b) => Math.max(a, Math.min(b, v));
+const SHAPE_OF_ASPECT = { '9:16': 'vertical', '1:1': 'square', '4:5': 'portrait', '16:9': 'landscape' };
+const watchVideos = project => project.exports.filter(e => e.format !== 'stems' && e.format !== 'range' && e.format !== 'compare');
+const slimIssue = i => ({ severity: i.severity, code: i.code, ...(i.time !== undefined && i.time !== null ? { time: i.time } : {}), message: String(i.message).slice(0, 300),
+  ...(i.intended ? { intended: true } : {}), ...(i.measured ? { measured: i.measured } : {}), ...(i.fixedBy ? { fixedBy: i.fixedBy } : {}),
+  ...(i.fix ? { fix: { ...(i.fix.label ? { label: i.fix.label } : {}), ...(i.fix.operations ? { operations: i.fix.operations, auto: fixKind(i) } : {}), ...(i.fix.tool ? { tool: i.fix.tool, ...(i.fix.arguments ? { arguments: i.fix.arguments } : {}) } : {}), ...(i.fix.note ? { note: i.fix.note } : {}) } } : {}) });
+
+/** Everything that is pinned to a timeline time: a cut before it moves the picture under it. */
+function anchoredTimes(options) {
+  return [...(options.texts ?? []).map(t => t.start), ...(options.markers ?? []).map(m => m.time), ...(options.sfx ?? []).map(x => x.time), ...(options.overlays ?? []).map(o => o.at),
+    ...(options.regions ?? []).map(r => r.start ?? 0), ...(options.bleeps ?? []).map(b => b.start ?? 0)].filter(Number.isFinite);
+}
+
+/** Measure one render of the project: ship gate + picture + sound + speech. draft: a preview render stands in for the deliverable. */
+async function watchExport(project, item, { platform = null, draft = false } = {}) {
+  const id = project.id;
+  safeResolveWithin(folder(id), path.relative(folder(id), item.output));
+  const options = project.options, clips = project.plan.clips, total = project.plan.actualDuration;
+  const review = reviewEdit({ clips, sources: project.sources, options, beats: projectBeats(project), analyzed: project.sources.some(s => s.motion?.length),
+    captionsDropped: Number(project.captionsDropped) || 0, captionsDroppedSources: project.captionsDroppedSources ?? [] });
+  const qc = await qcItem(project, item);
+  const base = shipCheck({ review, qc, exportItem: { ...item, format: draft && item.format === 'preview' ? 'draft' : item.format, width: qc.width, height: qc.height }, revision: project.revision, platform,
+    duration: total, loudnessTarget: options.loudnessTarget ?? -14, renderWarnings: item.warnings ?? [] });
+  const current = item.revision === project.revision;
+  const tools = findFfmpegTools();
+  const extra = [], watched = { frames: 0, texts: { total: 0, measured: 0 }, captions: { total: 0, measured: 0 }, audioSeconds: 0, transcripts: 0, safeZone: null, skipped: [] };
+  const intro = Number(item.introSeconds) || 0;
+
+  // speech: the transcript against the cuts (the plan, so it holds for every format)
+  const transcripts = await loadTranscripts(project);
+  watched.transcripts = Object.keys(transcripts).length;
+  if (watched.transcripts) extra.push(...speechCuts({ clips, transcripts, sources: project.sources }));
+
+  // sound: the finished mix
+  try {
+    const envelope = await audioEnvelope(item.output, { tools });
+    watched.audioSeconds = Math.round(envelope.duration * 10) / 10;
+    if (!current) watched.skipped.push('dead air: the render is of an older revision, so its times no longer match the edit');
+    else {
+      // only the programme: a brand intro or outro is not the edit
+      const from = Math.round(intro / envelope.window), to = Math.min(envelope.db.length, Math.round((intro + total) / envelope.window));
+      const heard = listen({ window: envelope.window, db: envelope.db.subarray(from, to) }, { duration: total, fadeIn: options.fadeIn ?? 0, fadeOut: options.fadeOut ?? 0 });
+      const pinned = anchoredTimes(options);
+      // The cut is given in SOURCE seconds (remove_ranges), so it stays right when another fix of the same pass moves the timeline.
+      const rows = layout(clips);
+      const sourceCut = ({ from, to }) => {
+        const bySource = new Map();
+        for (const r of rows) {
+          const a = Math.max(from, r.timelineStart), b = Math.min(to, r.timelineEnd);
+          if (b - a < 0.05) continue;
+          const s = r.speed || 1, range = { start: Math.round((r.start + (a - r.timelineStart) * s) * 1000) / 1000, end: Math.round((r.start + (b - r.timelineStart) * s) * 1000) / 1000 };
+          bySource.set(r.sourceIndex, [...(bySource.get(r.sourceIndex) ?? []), range]);
+        }
+        return [...bySource].map(([sourceIndex, ranges]) => ({ op: 'remove_ranges', sourceIndex, ranges }));
+      };
+      extra.push(...soundIssues(heard, { duration: total, anchoredAfter: t => pinned.some(x => x > t) }).map(i => {
+        if (i.code !== 'DEAD_AIR' || !i.fix) return i;
+        const [cut] = i.fix.operations, operations = sourceCut(cut);
+        return operations.length ? { ...i, fix: { ...i.fix, operations, cut: { from: cut.from, to: cut.to } } } : { ...i, fix: undefined };
+      }));
+      watched.programLevel = heard.programLevel;
+      if (heard.deadAir.length || !heard.hasSound) base.issues = base.issues.filter(i => i.code !== 'QC_SILENCE'); // the same silence, now with a time and a fix
+    }
+  } catch (e) { watched.skipped.push(`sound: ${e.message}`); }
+
+  // picture: where the text really lands and whether it can be read there
+  if (!current) watched.skipped.push('text and captions: the render is of an older revision');
+  else {
+    try {
+      const brand = options.brand ? await readBrandSnapshot(options.brand).catch(() => null) : null;
+      const look = { ...options, ...(brand ? brandRenderOptions(brand, options) : {}) };
+      const brandFont = look.fontFile && fsSync.existsSync(look.fontFile) ? path.resolve(look.fontFile) : null;
+      const fontFile = brandFont ?? (process.platform === 'win32' && fsSync.existsSync('C:\\Windows\\Fonts\\segoeuib.ttf') ? 'C:\\Windows\\Fonts\\segoeuib.ttf' : null);
+      const family = brandFont ? fontFamily(brandFont) : null;
+      const caps = (await inspectFfmpeg({ smokeTest: false, tools }).catch(() => ({ capabilities: {} }))).capabilities ?? {};
+      if (caps.drawtext === false) watched.skipped.push('text and captions: this FFmpeg build has no drawtext filter');
+      else {
+        const shift = rows => rows.map(r => ({ ...r, start: r.start + intro, end: r.end + intro }));
+        const cues = mapCaptions(normalizeCaptions(options.captions ?? []), clips, Number(options.captionOffset) || 0);
+        const picture = await watchPicture({ file: item.output, width: qc.width, height: qc.height, vertical: qc.width <= qc.height, duration: intro + total,
+          texts: shift(normalizeTexts(options.texts ?? []).filter(t => t.start < total - 0.05).map(t => ({ ...t, end: Math.min(t.end, total) }))), cues: shift(cues),
+          captionStyle: ['box', 'bold', 'minimal'].includes(options.captionStyle) ? options.captionStyle : 'box', captionPosition: ['low', 'middle', 'high'].includes(options.captionPosition) ? options.captionPosition : 'low',
+          captionAnimation: options.captionAnimation ?? 'none', captionCase: options.captionCase ?? 'normal', colors: look.colors ?? {}, fontFile,
+          fontName: family ?? (process.platform === 'win32' ? 'Segoe UI Black' : 'DejaVu Sans'), fontsDir: family ? path.dirname(brandFont) : null,
+          platform, dir: path.join(folder(id), 'watch', 'tmp'), tools, hasAss: caps.ass !== false });
+        // text indexes and times are those of the edit (the intro only moved where we looked)
+        extra.push(...picture.issues.map(i => ({ ...i, time: Math.max(0, Math.round((i.time - intro) * 100) / 100) })));
+        Object.assign(watched, { frames: picture.measured.frames, texts: picture.measured.texts, captions: picture.measured.captions, safeZone: picture.measured.safeZone, size: picture.measured.size });
+        if (platform && !picture.measured.safeZone && SAFE_ZONES[platform]) watched.skipped.push(`${platform} interface zones: they are for a 9:16 render, this one is ${qc.width}×${qc.height}`);
+        if (options.title || options.endTitle || options.label) watched.skipped.push('the fixed opening title, end title and label (only texts and captions are measured)');
+      }
+    } catch (e) { watched.skipped.push(`text and captions: ${e.message}`); }
+  }
+  if (!watched.skipped.length) delete watched.skipped;
+  const verdict = verdictWith(base, extra, gradeOf);
+  const safe = verdict.issues.filter(i => fixKind(i) === 'safe').length, creative = verdict.issues.filter(i => fixKind(i) === 'creative').length;
+  return { exportId: item.id, format: item.format, file: item.output, revision: project.revision,
+    measured: { duration: qc.duration, width: qc.width, height: qc.height, bytes: qc.bytes, loudness: qc.loudness, truePeak: qc.truePeak, blackSegments: qc.blackSegments, frozenSegments: qc.frozenSegments },
+    watched, ...verdict, platform: base.platform ? { id: base.platform.id, name: base.platform.name } : null, fixable: { safe, creative } };
+}
+const watchSummary = r => ({ exportId: r.exportId, format: r.format, revision: r.revision, pass: r.pass, score: r.score, grade: r.grade, errors: r.errors, warnings: r.warnings, tips: r.tips });
+function watchAnswer(report, { offset = 0, limit = 40 } = {}) {
+  const issues = report.issues.slice(offset, offset + limit).map(slimIssue);
+  return { ...report, issues, issueCount: report.issues.length, ...(report.issues.length > offset + issues.length ? { nextIssues: { offset: offset + issues.length, limit } } : {}) };
+}
+
+export async function watchProject(id, request = {}) {
+  const project = await getProject(id);
+  const action = request.action ?? 'watch';
+  if (!['watch', 'fix', 'report'].includes(action)) throw new StudioError('INVALID_ARGUMENTS', 'action: watch, fix or report.');
+  if (request.platform !== undefined && !PLATFORM_SPECS[request.platform]) throw new StudioError('INVALID_ARGUMENTS', `platform: ${WATCH_PLATFORMS.join(', ')}.`);
+  const page = { offset: Math.max(0, Number(request.offset) || 0), limit: clampNumber(Number(request.limit) || 40, 1, 100) };
+  if (action === 'report') {
+    if (!project.watch) throw new StudioError('NOT_WATCHED', 'No finish loop has run on this project yet. Start one with action "fix".');
+    const running = active.has(project.status);
+    const remaining = project.watch.remaining ?? [];
+    return { ...project.watch, running, remaining: remaining.slice(page.offset, page.offset + page.limit), remainingCount: remaining.length,
+      ...(project.watch.proof?.file && request.image === true && fsSync.existsSync(project.watch.proof.file) ? { mimeType: 'image/jpeg', imageBase64: (await fs.readFile(project.watch.proof.file)).toString('base64') } : {}) };
+  }
+  if (!project.plan) throw new StudioError('PLAN_REQUIRED', 'Create an edit proposal first.');
+  if (action === 'watch') {
+    if (busy) throw new StudioError('ENGINE_BUSY', 'A render is running. Watch it when it has finished (studio_wait).');
+    const videos = watchVideos(project);
+    const item = request.exportId ? project.exports.find(e => e.id === request.exportId)
+      : videos.filter(e => e.revision === project.revision && e.format !== 'preview').at(-1) ?? videos.filter(e => e.revision === project.revision).at(-1) ?? videos.at(-1) ?? null;
+    if (request.exportId && (!item || !watchVideos(project).includes(item))) throw new StudioError('EXPORT_NOT_FOUND', 'No video render with that exportId. studio_get lists the exports.');
+    if (!item || !fsSync.existsSync(item.output)) {
+      const verdict = shipCheck({ review: await reviewProject(id), qc: null, exportItem: null, revision: project.revision, platform: request.platform ?? null, duration: project.plan.actualDuration, loudnessTarget: project.options.loudnessTarget ?? -14 });
+      return watchAnswer({ revision: project.revision, watched: null, ...verdict, platform: verdict.platform ? { id: verdict.platform.id, name: verdict.platform.name } : null, fixable: { safe: 0, creative: 0 },
+        next: 'Nothing is rendered yet, so there is nothing to watch. studio_watch {action:"fix", revision} renders, watches and fixes in one go; or render first (studio_render).' }, page);
+    }
+    const report = await watchExport(project, item, { platform: request.platform ?? null });
+    await persist(project);
+    return watchAnswer({ ...report, next: report.fixable.safe ? `${report.fixable.safe} issue(s) have a fix this engine can apply itself: studio_watch {action:"fix", revision:${project.revision}${request.platform ? `, platform:"${request.platform}"` : ''}} applies them, renders again and watches again.`
+      : report.errors ? 'Fix the errors (each has a fix or names the tool), render again and watch again.' : report.warnings ? 'Nothing left that can be fixed automatically; the warnings are for you to judge.' : 'Nothing found. Look at frames of the render (studio_storyboard {exportId}) before you call it done.',
+      note: 'Measured on the finished file: where text lands, the picture behind it, the sound, the transcript against the cuts. Not a judgment of story or taste.' }, page);
+  }
+
+  // --- the finish loop
+  needRevision(request, 'run the finish loop');
+  const apply = request.apply ?? 'safe';
+  if (!['safe', 'all'].includes(apply)) throw new StudioError('INVALID_ARGUMENTS', 'apply: safe or all.');
+  const maxPasses = clampNumber(Math.round(Number(request.maxPasses) || 3), 1, 5);
+  const spec = request.platform ? PLATFORM_SPECS[request.platform] : null;
+  if (request.format !== undefined && !Object.hasOwn(EXPORT_PRESETS, request.format)) throw new StudioError('INVALID_EXPORT', `format: ${Object.keys(EXPORT_PRESETS).join(', ')}.`);
+  const format = request.format ?? (spec && SHAPE_OF_ASPECT[spec.aspect] && spec.aspect !== '16:9' ? SHAPE_OF_ASPECT[spec.aspect] : spec?.maxMiB <= 16 ? 'whatsapp' : 'landscape');
+  const shape = previewShape(format);
+  if (request.dryRun === true) {
+    if (request.revision !== undefined && request.revision !== project.revision) throw new StudioError('REVISION_CONFLICT', `Project changed elsewhere: it is at revision ${project.revision}, you sent ${request.revision}.`);
+    return { dryRun: true, revision: project.revision, plan: { platform: request.platform ?? null, format, draftShape: shape, apply, maxPasses, finalRender: request.final !== false,
+      renders: `1 draft, then 1 draft per pass that changes something (at most ${maxPasses}), ${request.final === false ? 'no final render' : `then the final "${format}" render`}` },
+      note: 'Nothing was rendered or changed. Without dryRun this starts the loop as a job: studio_wait, then studio_watch {action:"report"}.' };
+  }
+  const who = request.author ?? 'agent';
+  const started = await operation(id, 'rendering', async p => {
+    const log = { status: 'running', startedAt: new Date().toISOString(), platform: request.platform ?? null, format, apply, maxPasses, revisionBefore: p.revision, passes: [] };
+    p.watch = log;
+    const draft = async label => { p.message = `Finish loop: rendering ${label}…`; return (await renderFormats(p, ['preview'], true, shape))[0]; };
+    const measure = async (item, isDraft) => { p.message = 'Finish loop: watching the render…'; emitProject(p); return watchExport(p, item, { platform: request.platform ?? null, draft: isDraft }); };
+    let item = await draft('the first draft');
+    let report = await measure(item, true);
+    const first = { item, report };
+    const tried = new Set(), applied = [], cuts = [];
+    log.before = watchSummary(report);
+    log.passes.push({ pass: 0, applied: [], skipped: [], result: watchSummary(report) });
+    for (let pass = 1; pass <= maxPasses; pass++) {
+      const fixes = planFixes(report.issues, { apply, tried });
+      if (!fixes.length) break;
+      const entry = { pass, applied: [], skipped: [] };
+      let beats = [];
+      if (fixes.some(f => f.operations.some(o => o.op === 'beat_sync' && !o.beats))) { await ensureMusicAnalysis(p); beats = projectBeats(p); }
+      // Each fix is tried on its own against the state the earlier ones left: one that no longer fits is skipped, not fatal.
+      const before = editState(p);
+      let state = before; const operations = [], passCuts = [];
+      for (const fix of fixes) {
+        tried.add(fix.signature);
+        try {
+          const next = applyOperations(state, fix.operations, { sources: sourceDurations(p), beats });
+          validateClips(next.clips, p.sources);
+          if (JSON.stringify(next) === JSON.stringify(state)) { entry.skipped.push({ code: fix.code, time: fix.time, reason: 'already in place: this fix changes nothing' }); continue; }
+          state = next; operations.push(...fix.operations);
+          entry.applied.push({ code: fix.code, time: fix.time, fix: fix.label, auto: fix.kind });
+          if (fix.cut) passCuts.push(fix.cut);
+        } catch (e) { entry.skipped.push({ code: fix.code, time: fix.time, reason: String(e.message).slice(0, 200) }); }
+      }
+      if (!operations.length) { log.passes.push({ ...entry, result: watchSummary(report) }); break; }
+      const codes = [...new Set(entry.applied.map(a => a.code))];
+      await editProject(id, { revision: p.revision, author: who, operations, summary: `Finish loop pass ${pass}: ${entry.applied.length} fix(es) (${codes.slice(0, 6).join(', ')})`.slice(0, 200) }, { engine: true });
+      const nextItem = await draft(`draft ${pass + 1}`);
+      const nextReport = await measure(nextItem, true);
+      if (nextReport.score < report.score || nextReport.errors > report.errors) {
+        // A pass that made the measured result worse is taken back: the edit returns to what it was (as a new revision).
+        await editProject(id, { revision: p.revision, author: who, summary: `Finish loop: pass ${pass} took back (score ${report.score} → ${nextReport.score})`, operations: [{ op: 'replace', clips: before.clips }, { op: 'set_options', options: before.options }] }, { engine: true });
+        log.passes.push({ ...entry, result: watchSummary(nextReport), reverted: true });
+        log.reverted = pass;
+        item = await draft('the draft after taking the pass back');
+        report = await measure(item, true);
+        break;
+      }
+      applied.push(...entry.applied); cuts.push(...passCuts);
+      item = nextItem; report = nextReport;
+      log.passes.push({ ...entry, result: watchSummary(report) });
+      await persist(p);
+    }
+    let last = { item, report };
+    if (request.final !== false) {
+      p.message = `Finish loop: rendering the final ${EXPORT_PRESETS[format].name}…`;
+      const finalItem = (await renderFormats(p, [format], false))[0];
+      last = { item: finalItem, report: await measure(finalItem, false) };
+      log.final = { ...watchSummary(last.report), file: finalItem.output, measured: last.report.measured };
+    }
+    const after = last.report;
+    Object.assign(log, { status: 'done', finishedAt: new Date().toISOString(), revisionAfter: p.revision, after: watchSummary(after), watched: after.watched,
+      fixed: applied, resolved: first.report.issues.filter(i => !i.intended && !after.issues.some(a => a.code === i.code)).map(i => i.code).filter((c, k, all) => all.indexOf(c) === k),
+      remaining: after.issues.filter(i => !i.intended).map(slimIssue), file: last.item.output, exportId: last.item.id,
+      ...(p.revision !== log.revisionBefore ? { undo: `studio_restore {projectId, revision:${p.revision}, toRevision:${log.revisionBefore}} puts the edit back as it was before the loop.` } : {}) });
+    // proof: the same moments before and after (a cut earlier in the timeline moves the later moments forward)
+    try {
+      const moved = t => Math.max(0, t - cuts.filter(c => c.to <= t).reduce((s, c) => s + (c.to - c.from), 0) - cuts.filter(c => c.from < t && c.to > t).reduce((s, c) => s + (t - c.from), 0));
+      const beforeDuration = first.item.duration, afterDuration = last.item.duration;
+      const marks = [...new Set(applied.map(a => a.time).filter(Number.isFinite).map(t => Math.round(t * 10) / 10))].sort((a, b) => a - b).slice(0, 6);
+      const times = (marks.length >= 2 ? marks : Array.from({ length: 4 }, (_, k) => beforeDuration * (k + 0.5) / 4))
+        .map(t => ({ before: Math.min(Math.max(0, beforeDuration - 0.1), t + 0.05), after: Math.min(Math.max(0, afterDuration - 0.1), moved(t) + 0.05) }));
+      const caps = (await inspectFfmpeg({ smokeTest: false }).catch(() => ({ capabilities: {} }))).capabilities ?? {};
+      const file = await proofSheet({ before: first.item.output, after: last.item.output, times, vertical: first.item.height > first.item.width, drawtext: caps.drawtext !== false,
+        output: path.join(folder(id), 'watch', `proof-rev${log.revisionBefore}-rev${p.revision}-${randomUUID().slice(0, 8)}.jpg`) });
+      if (file) log.proof = { file, rows: ['before', 'after'], times };
+    } catch (e) { log.proofError = String(e.message).slice(0, 200); }
+    log.summary = `${applied.length} fix(es) in ${log.passes.filter(x => x.pass > 0 && x.applied.length && !x.reverted).length} pass(es): ${log.before.grade} ${log.before.score} → ${log.after.grade} ${log.after.score}; ${log.remaining.length} issue(s) left${log.reverted ? '; one pass was taken back' : ''}.`;
+    p.message = `Finish loop ready: ${log.summary}`;
+  }, request.revision);
+  return { project: started, started: true, plan: { platform: request.platform ?? null, format, draftShape: shape, apply, maxPasses, finalRender: request.final !== false },
+    next: 'The loop runs as a job. studio_wait {projectId}, then studio_watch {projectId, action:"report"} for the passes, what was fixed, what is left and the before/after sheet.' };
 }
 
 /** Render statistics of this computer: every finished render is a sample for studio_estimate. */

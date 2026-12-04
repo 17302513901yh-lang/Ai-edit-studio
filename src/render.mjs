@@ -62,6 +62,20 @@ import { regionFilter, timelineRanges, maskText, censorSet, normalizeRegions, no
 export { filterColors };
 import { buildAss, fontFamily } from './captions-ass.mjs';
 
+/** Characters per line of burned-in text; studio_watch draws the same lines to measure where they land. */
+export const captionWrapMax = (style, vertical) => (style === 'bold' ? (vertical ? 16 : 30) : vertical ? 24 : 44);
+export const textWrapMax = (style, vertical) => ({ big: vertical ? 12 : 18, title: vertical ? 18 : 30, lower: vertical ? 22 : 40, note: vertical ? 22 : 40, callout: vertical ? 16 : 28 }[style] ?? 30);
+/** Greedy word wrap at `max` characters; a longer word is broken. */
+export function wrapLines(text, max) {
+  const lines = []; let line = '';
+  for (const word of String(text).split(' ').flatMap(w => w.match(new RegExp(`.{1,${max}}`, 'gu')) || [])) {
+    if (line && (line + ' ' + word).length > max) { lines.push(line); line = ''; }
+    line += (line ? ' ' : '') + word;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 /** Numeric-only drawtext styling for burned-in captions; no user text enters this string. */
 export function captionDrawStyle(style = 'box', position = 'low', width = 1920, vertical = false, colors = {}) {
   const c = filterColors(colors);
@@ -620,14 +634,7 @@ export async function renderTrailer(plan, {
   const captionFiles = [];
   for (const [index, cue] of mappedCaptions.entries()) {
     const file = safeResolveWithin(tmpRoot, `caption-${index}.txt`);
-    const words = cue.text.split(' '), lines = []; let line = '';
-    const max = captionStyle === 'bold' ? (vertical ? 16 : 30) : vertical ? 24 : 44;
-    for (const word of words.flatMap(w => w.match(new RegExp(`.{1,${max}}`, 'gu')) || [])) {
-      if (line && (line + ' ' + word).length > max) { lines.push(line); line = ''; }
-      line += (line ? ' ' : '') + word;
-    }
-    if (line) lines.push(line);
-    await fs.writeFile(file, lines.join('\n'), 'utf8'); captionFiles.push({ ...cue, file });
+    await fs.writeFile(file, wrapLines(cue.text, captionWrapMax(captionStyle, vertical)).join('\n'), 'utf8'); captionFiles.push({ ...cue, file });
   }
   const textFiles = [];
   let normalizedTexts;
@@ -635,14 +642,7 @@ export async function renderTrailer(plan, {
   for (const [index, item] of normalizedTexts.entries()) {
     if (item.start >= plan.actualDuration - 0.05) continue;
     const file = safeResolveWithin(tmpRoot, `text-${index}.txt`);
-    const max = { big: vertical ? 12 : 18, title: vertical ? 18 : 30, lower: vertical ? 22 : 40, note: vertical ? 22 : 40, callout: vertical ? 16 : 28 }[item.style] ?? 30;
-    const lines = []; let line = '';
-    for (const word of item.text.split(' ').flatMap(w => w.match(new RegExp(`.{1,${max}}`, 'gu')) || [])) {
-      if (line && (line + ' ' + word).length > max) { lines.push(line); line = ''; }
-      line += (line ? ' ' : '') + word;
-    }
-    if (line) lines.push(line);
-    await fs.writeFile(file, lines.join('\n'), 'utf8');
+    await fs.writeFile(file, wrapLines(item.text, textWrapMax(item.style, vertical)).join('\n'), 'utf8');
     textFiles.push({ ...item, end: Math.min(item.end, plan.actualDuration), file });
   }
   // Animated (word-by-word) captions go through libass; static ones keep the drawtext path.

@@ -45,7 +45,7 @@ try { tools = toolsForProfile(process.env.AI_EDIT_STUDIO_TOOLS); }
 catch (e) { process.stderr.write(`AI_EDIT_STUDIO_TOOLS: ${e.message} Serving all tools.\n`); }
 
 /** Tools that only read or wait may run side by side; changes stay in arrival order so revisions follow each other. */
-const CONCURRENT = new Set([...agentTools.filter(t => t.annotations?.readOnlyHint).map(t => t.name), 'studio_wait', 'studio_qc', 'studio_check', 'studio_storyboard', 'studio_frame']);
+const CONCURRENT = new Set([...agentTools.filter(t => t.annotations?.readOnlyHint).map(t => t.name), 'studio_wait', 'studio_qc', 'studio_check', 'studio_watch', 'studio_storyboard', 'studio_frame']);
 const cancelled = new Set();
 let initialized = false, ready = false, protocol = '2025-06-18';
 

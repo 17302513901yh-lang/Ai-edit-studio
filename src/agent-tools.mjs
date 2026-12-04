@@ -13,7 +13,7 @@ export const STUDIO_VERSION = '0.13.0';
  * callable by name, and studio_schema lists them all.
  */
 export const TOOL_PROFILES = Object.freeze({
-  core: ['schema', 'list', 'get', 'create', 'analyze', 'auto_edit', 'timeline', 'storyboard', 'frame', 'edit', 'update', 'review', 'transcribe', 'transcript', 'text_edit', 'retakes', 'find_clips', 'reframe', 'music', 'apply', 'guide', 'render', 'wait', 'check', 'estimate', 'publish_pack', 'history', 'restore', 'doctor'],
+  core: ['schema', 'list', 'get', 'create', 'analyze', 'auto_edit', 'timeline', 'storyboard', 'frame', 'edit', 'update', 'review', 'transcribe', 'transcript', 'text_edit', 'retakes', 'find_clips', 'reframe', 'music', 'apply', 'guide', 'render', 'wait', 'check', 'watch', 'estimate', 'publish_pack', 'history', 'restore', 'doctor'],
 });
 export function toolsForProfile(profile) {
   const wanted = String(profile ?? '').trim().toLowerCase();
@@ -230,6 +230,9 @@ export const agentTools = [
     object({ projectId, revision, sourceIndex: SRC, minShot: number(0.5, 10), from: number(0, S), to: number(0, S), apply: bool, dryRun: bool, summary, author: string(40) }, ['projectId'])),
   spec('check', 'SHIP GATE: one verdict before you report a video as done. Combines the edit review, the measured render (loudness, true peak, black or frozen picture, silences, duration) and the rules of a platform (shorts, tiktok, reels, story, feed, youtube, x, linkedin, whatsapp, podcast: max length, aspect, file size, loudness). Returns pass, score, grade (AAA, AA, A, B, C), and issues with a ready fix (operations or the tool to call). Checks the newest render of the current revision; EXPORT_STALE says the edit changed since. Read only apart from storing the measurement.',
     object({ projectId, exportId: projectId, platform: choice(['shorts', 'tiktok', 'reels', 'story', 'feed', 'youtube', 'x', 'linkedin', 'whatsapp', 'podcast']) }, ['projectId'])),
+  spec('watch', 'DIRECTOR\'S REVIEW + FINISH LOOP: watches and listens to the FINISHED render and fixes what it finds. On top of studio_check it measures where each text and caption really lands, whether the picture behind it leaves it readable, whether an app covers it with its buttons (tiktok, reels, shorts, story on 9:16), text over captions, cut off or too brief, dead air, a chopped-off ending, and (with a transcript) cuts inside a word and an ending mid-sentence. Issues carry a time and fix.operations. action "watch" (default): newest render of the current revision, or exportId; read only. action "fix" {revision, platform?, format?, apply:"safe"|"all", maxPasses (3), final?}: a job that renders a draft, watches, applies the fixes as one revision per pass and renders again until nothing fixable is left (a pass that lowers the score is taken back), then renders the final format and a before/after sheet; dryRun shows the plan. Then studio_wait and action "report" (image:true = the sheet). Measured signals, not taste.',
+    object({ projectId, action: choice(['watch', 'fix', 'report']), revision, exportId: projectId, platform: choice(['shorts', 'tiktok', 'reels', 'story', 'feed', 'youtube', 'x', 'linkedin', 'whatsapp', 'podcast']), format: choice(Object.keys(EXPORT_PRESETS)),
+      apply: choice(['safe', 'all']), maxPasses: { type: 'integer', minimum: 1, maximum: 5 }, final: bool, dryRun: bool, image: bool, offset: { type: 'integer', minimum: 0, maximum: 2000 }, limit: { type: 'integer', minimum: 1, maximum: 100 }, author: string(40) }, ['projectId'])),
   spec('estimate', 'Before a render: predicted render time, file size and disk need per format, calibrated on earlier renders of this computer, plus whether the disk has room and whether the engine is busy. Use it to choose timeouts for studio_wait and to warn the user before a long 4K render. Read only; nothing is rendered.',
     object({ projectId, formats: { type: 'array', maxItems: 13, items: choice([...Object.keys(EXPORT_PRESETS), 'stems']) }, preview: bool }, ['projectId']), true),
   spec('convert', 'DERIVE a file from a finished render (latest export unless exportId): format "gif" or "webp" (animated, at most 30 s: pass from/to, width?, fps?), "mp3", "m4a" or "wav" (sound only: podcast audio, voice note), or "poster" (one JPEG frame at `at`). The render itself is unchanged; files land in the project folder. Never uploads.',
@@ -356,7 +359,7 @@ export function compactProject(p) {
     counts: { captions: count('captions'), texts: count('texts'), markers: count('markers'), overlays: count('overlays'), sfx: count('sfx'), sections: count('sections'), regions: count('regions'), bleeps: count('bleeps') },
     settings: Object.fromEntries(['look', 'lut', 'music', 'narration', 'logo', 'brand', 'captionAnimation', 'captionStyle', 'loudnessTarget', 'voiceEnhance', 'progressBar', 'waveform', 'masterFormat', 'socialSize', 'template'].filter(k => o[k] !== undefined && o[k] !== '' && o[k] !== 'off' && o[k] !== 'none').map(k => [k, o[k]])),
     exportCount: p.exports?.length ?? 0, exports, ...(p.derived?.length ? { derived: p.derived.slice(-5) } : {}), queued: p.queued ?? [], lastChange: p.lastChange ?? null,
-    ...(p.music ? { music: p.music } : {}), ...(p.transcripts ? { transcripts: p.transcripts } : {}), ...(p.autoEdit ? { autoEdit: p.autoEdit } : {}), ...(p.warnings?.length ? { warnings: p.warnings.slice(0, 10) } : {}),
+    ...(p.music ? { music: p.music } : {}), ...(p.transcripts ? { transcripts: p.transcripts } : {}), ...(p.autoEdit ? { autoEdit: p.autoEdit } : {}), ...(p.watch ? { watch: { status: p.watch.status, platform: p.watch.platform, format: p.watch.format, ...(p.watch.summary ? { summary: p.watch.summary, before: p.watch.before, after: p.watch.after, revisionBefore: p.watch.revisionBefore, revisionAfter: p.watch.revisionAfter, proof: p.watch.proof?.file ?? null } : {}), more: 'studio_watch {action:"report"}' } } : {}), ...(p.warnings?.length ? { warnings: p.warnings.slice(0, 10) } : {}),
     updatedAt: p.updatedAt, more: 'Compact view. Clips: studio_timeline. Everything: studio_get.' };
 }
 const listEntry = p => ({ id: p.id, name: p.name, revision: p.revision, status: p.status, duration: p.plan ? Math.round(p.plan.actualDuration * 100) / 100 : 0, clipCount: p.plan?.clips?.length ?? 0,
@@ -387,7 +390,7 @@ async function callAgentToolFull(name, args = {}, api) {
   const health = await api('/health');
   const version = String(health.version || '').match(/^(\d+)\.(\d+)\./);
   if (name === 'studio_frame' && args.sourceIndex === undefined && !args.exportId) throw new StudioError('INVALID_ARGUMENTS', 'Give sourceIndex or exportId.');
-  const needs = ['studio_retakes', 'studio_censor', 'studio_redact', 'studio_scenes', 'studio_check', 'studio_estimate', 'studio_convert', 'studio_localize'].includes(name) ? 13 : ['studio_apply'].includes(name) ? 11 : name === 'studio_music' ? 10 : ['studio_lut', 'studio_color_match', 'studio_stabilize', 'studio_music_fit', 'studio_audio_repair', 'studio_sfx', 'studio_auto_zoom', 'studio_auto_broll', 'studio_batch', 'studio_compare'].includes(name) ? 9
+  const needs = ['studio_watch', 'studio_retakes', 'studio_censor', 'studio_redact', 'studio_scenes', 'studio_check', 'studio_estimate', 'studio_convert', 'studio_localize'].includes(name) ? 13 : ['studio_apply'].includes(name) ? 11 : name === 'studio_music' ? 10 : ['studio_lut', 'studio_color_match', 'studio_stabilize', 'studio_music_fit', 'studio_audio_repair', 'studio_sfx', 'studio_auto_zoom', 'studio_auto_broll', 'studio_batch', 'studio_compare'].includes(name) ? 9
     : ['studio_render_range', 'studio_fit_duration', 'studio_sections', 'studio_search', 'studio_assemble', 'studio_sync', 'studio_multicam', 'studio_export_timeline', 'studio_comments', 'studio_proxies'].includes(name) ? 8
     : ['studio_find_clips', 'studio_qc', 'studio_wait', 'studio_queue', 'studio_recipe', 'studio_freeze'].includes(name) ? 7
     : ['studio_auto_edit', 'studio_transcribe', 'studio_transcript', 'studio_text_edit', 'studio_reframe', 'studio_publish_pack', 'studio_brand'].includes(name) ? 6
@@ -477,7 +480,7 @@ async function callAgentToolFull(name, args = {}, api) {
     studio_sync: 'sync', studio_multicam: 'multicam', studio_export_timeline: 'export-timeline', studio_comments: 'comments', studio_proxies: 'proxies',
     studio_lut: 'lut', studio_color_match: 'color-match', studio_stabilize: 'stabilize', studio_music_fit: 'music-fit', studio_audio_repair: 'audio-repair', studio_sfx: 'sfx',
     studio_auto_zoom: 'auto-zoom', studio_auto_broll: 'auto-broll', studio_compare: 'compare', studio_music: 'music',
-    studio_retakes: 'retakes', studio_censor: 'censor', studio_redact: 'redact', studio_scenes: 'scenes', studio_check: 'check', studio_estimate: 'estimate', studio_convert: 'convert', studio_localize: 'localize' };
+    studio_retakes: 'retakes', studio_censor: 'censor', studio_redact: 'redact', studio_scenes: 'scenes', studio_check: 'check', studio_watch: 'watch', studio_estimate: 'estimate', studio_convert: 'convert', studio_localize: 'localize' };
   return api(`${endpoint}/${actions[name]}`, { method: 'POST', body });
 }
 
