@@ -58,7 +58,7 @@ function encoderArguments(capabilities, preview, maxBytes, duration) {
 }
 
 import { filterColors } from './render-colors.mjs';
-import { regionFilter, timelineRanges, maskText, censorSet, normalizeRegions, normalizeBleeps } from './pro.mjs';
+import { regionFilter, regionsForFrame, framingMap, timelineRanges, maskText, maskWordList, censorSet, normalizeRegions, normalizeBleeps } from './pro.mjs';
 export { filterColors };
 import { buildAss, fontFamily } from './captions-ass.mjs';
 
@@ -327,7 +327,18 @@ export function buildFilter(plan, {
   }
   if (regions.length) {
     // Redaction (blur / pixelate / box): on the graded picture, under every text and caption.
-    const covered = regionFilter(regions, { input: 'rgin', width, height, offset: Number(timeOffset) || 0, duration: plan.actualDuration });
+    // Regions are drawn on the widescreen frame; each shot maps them through its own framing in this output, so a
+    // vertical, square or ultrawide render hides the same picture content as the widescreen one.
+    const offset = Number(timeOffset) || 0, aspect = width / height;
+    const states = t => t.framing === 'fill'
+      ? [{ cover: true, zoom: t.zoom, focusX: t.focusX, focusY: t.focusY }, { cover: true, zoom: t.zoomEnd, focusX: t.focusXEnd, focusY: t.focusYEnd }]
+      : [{ cover: false }];
+    const mapped = regionsForFrame(regions, plan.clips, plan.clips.map((c, i) => [offset + starts[i], offset + starts[i] + c.duration]), clip => {
+      const t = normalizeTransform(clip), a = Number(clip.sourceAspect) || 16 / 9;
+      const outStates = t.framing === 'fill' ? states(t) : [{ cover: Boolean(fill) && !vertical }];
+      return { ref: states(t).map(s => framingMap(a, 16 / 9, s)), out: outStates.map(s => framingMap(a, aspect, s)) };
+    });
+    const covered = regionFilter(mapped, { input: 'rgin', width, height, offset, duration: plan.actualDuration });
     if (covered.lines.length) { lines.push(`${videoChain}[rgin]`); lines.push(...covered.lines); videoChain = `[${covered.output}]null`; }
   }
   if (title && drawtext) {
@@ -569,10 +580,10 @@ export async function renderTrailer(plan, {
   // Censored words are starred in the burned-in captions too (the bleep covers the sound).
   const masked = censorSet(maskWords);
   const mappedCaptions = mapCaptions(normalizeCaptions(captions), plan.clips, captionOffset)
-    .map(c => (masked.size ? { ...c, text: maskText(c.text, masked), ...(c.words ? { words: c.words.map(w => ({ ...w, text: maskText(w.text, masked) })) } : {}) } : c));
+    .map(c => (masked.size ? { ...c, text: maskText(c.text, masked), ...(c.words ? { words: maskWordList(c.words, masked) } : {}) } : c));
   let cleanRegions, timelineBleeps;
   try { cleanRegions = normalizeRegions(regions); } catch (e) { throw new StudioError('INVALID_REGION', e.message); }
-  try { timelineBleeps = timelineRanges(normalizeBleeps(bleeps), plan.clips); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); }
+  try { timelineBleeps = timelineRanges(normalizeBleeps(bleeps), plan.clips, audioWindows(plan.clips)); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); }
   // Also guard callers of the standalone renderer, which may bypass Studio validation.
   for (const clip of plan.clips) {
     normalizeTransform(clip); normalizeTransition(clip);
@@ -988,7 +999,7 @@ export async function renderStems(plan, {
 } = {}) {
   if (!plan?.clips?.length) throw new StudioError('EMPTY_PLAN', 'The edit contains no clips.');
   let timelineBleeps;
-  try { timelineBleeps = timelineRanges(normalizeBleeps(bleeps), plan.clips); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); }
+  try { timelineBleeps = timelineRanges(normalizeBleeps(bleeps), plan.clips, audioWindows(plan.clips)); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); }
   const root = safeResolveWithin(DATA_ROOT, path.relative(DATA_ROOT, path.resolve(jobRoot)));
   const tmpRoot = path.join(root, 'tmp'), outDir = path.join(root, 'stems');
   await fs.mkdir(tmpRoot, { recursive: true }); await fs.mkdir(outDir, { recursive: true });

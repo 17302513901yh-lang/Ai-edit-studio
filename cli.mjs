@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { spawn } from 'node:child_process';
+import http from 'node:http';
 import { agentTools, runStudioCommand, studioHelp } from './src/agent-tools.mjs';
 import { isMainModule } from './src/main-module.mjs';
 import { inspectFfmpeg } from './src/ffmpeg.mjs';
@@ -97,12 +98,34 @@ function boolFlag(value, fallback = false) {
   return !['0', 'false', 'nee', 'no', 'off'].includes(String(value).toLowerCase());
 }
 
+/**
+ * One request to the local API over node:http. Node's fetch gives up on a response whose headers take longer
+ * than 300 s (undici's headersTimeout), well before the 15 minutes the server allows a measuring tool, so the
+ * only limit here is `timeoutMs` (the AbortSignal).
+ */
+function localRequest(url, { method, headers, body, signal }) {
+  return new Promise((resolve, reject) => {
+    const request = http.request(url, { method, headers: body === undefined ? headers : { ...headers, 'Content-Length': Buffer.byteLength(body) }, signal }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, json: async () => JSON.parse(text) });
+      });
+      response.on('error', reject);
+    });
+    request.setTimeout(0);
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
 export async function api(pathname, { method = 'GET', body, start = true, timeoutMs = apiTimeoutMs(pathname, body) } = {}) {
   if (start) await ensureDaemon();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(`${apiRoot()}${pathname}`, {
+    const response = await localRequest(`${apiRoot()}${pathname}`, {
       method,
       signal: controller.signal,
       headers: body === undefined ? { Accept: 'application/json' } : {

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.14.1 — fixes from the 0.13/0.14 audit
+
+- **Hidden areas (`studio_redact`) now hide the same thing in every format.** A region is drawn on the widescreen
+  frame. Vertical, square and ultrawide renders fit or crop the picture differently, and they used to put the box at
+  the same spot of their own frame, so part of what the widescreen render hid could be seen. Each shot now maps the
+  region through its own framing.
+- **The publish pack respects hidden areas.** Thumbnails, covers and stills used to come straight from the source,
+  without the blur or box. They now get the regions that are active at that moment of the edit.
+- **Censored words in captions:**
+  - a censored phrase ("John Smith") is starred only where the whole phrase is said, not every "John" in the captions;
+  - Chinese, Japanese and Korean words are starred in captions and SRT/VTT (those captions have no spaces);
+  - "damn-it" is starred like "damn";
+  - titles, descriptions and hashtags in the publish pack drafts are starred too, as the docs said.
+- **A censored word heard through a J- or L-cut is bleeped.** The bleep used to follow only the picture, so a word
+  that was heard early under the previous shot played unmuted and was reported as "not in the edit".
+- **`studio_scenes` asks for analysis first** on sources that were never analysed, instead of answering "one shot".
+- **`studio_convert` checks its arguments in the engine.** The HTTP route passed the raw body on: an unknown `format`
+  could write a file outside the project folder, and `colors` went into the FFmpeg filter as text. Both are refused now.
+- **The CLI and MCP wait the full 15 minutes on measuring tools.** Node's `fetch` gave up after 300 s, while the
+  error message said 900 s. Calls to the local API no longer use `fetch`.
+- **The GitHub release has the download zip again.** The release workflow builds `AI-Edit-Studio-<version>.zip` and
+  its `.sha256` and attaches them, so the "From the download zip" steps in the README and INSTALL.md work.
+- Smaller fixes: a copy of a project (also the translated copy from `studio_localize`) starts without the original's
+  GIF, MP3 and poster files; `studio_retakes {only:[…]}` reports the seconds it removes, not the total of all retakes;
+  `studio_check` accepts the auto-edit platforms `trailer`, `vlog` and `film` (checked as YouTube); `studio_schema`
+  lists split screen and the 0.13 tools in its capabilities; the docs and the `studio_localize` description say that
+  an import needs `revision`.
+
 ## 0.14.0 — watch and fix: studio_watch (68 tools)
 
 - **`studio_watch` watches and listens to the finished render and repairs what it finds (68 tools).** An agent cannot

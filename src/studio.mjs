@@ -7,7 +7,7 @@ import fsSync from 'node:fs';
 import { DATA_ROOT, StudioError, ensureDataRoot, safeResolveWithin, writeJsonAtomic, readJson, MEDIA_EXTENSIONS, STILL_EXTENSIONS, STILL_SECONDS, isStillFile } from './paths.mjs';
 import { analyzeFiles } from './analyze.mjs';
 import { probeMedia, probeAudio, probeStill, findFfmpegTools } from './ffmpeg.mjs';
-import { renderTrailer, renderStems, ensureSfxLibrary, filterPath, PREVIEW_SIZES } from './render.mjs';
+import { renderTrailer, renderStems, ensureSfxLibrary, filterPath, PREVIEW_SIZES, audioWindows } from './render.mjs';
 import { quietRanges, BUILTIN_LUTS, cubeText, validateCube, autoTarget, colorCorrection, averageStats, musicFitPlan, SFX, autoSfx, normalizeSfx, audioRepairAdvice, normalizeAudioRepair, levelMatch, emphasisTimes, autoBrollPlan } from './polish.mjs';
 import { runProcess } from './process.mjs';
 import { proposeSilenceCuts } from './silence.mjs';
@@ -34,7 +34,7 @@ import { fontFamily } from './captions-ass.mjs';
 import { inspectFfmpeg } from './ffmpeg.mjs';
 import { normalizeTexts } from '../public/edit-ops.js';
 import { normalizeCaptions } from '../public/captions.js';
-import { findRetakes, CENSOR_LISTS, censorSet, findCensorRanges, maskWord, timelineRanges, normalizeRegions, sceneShots, shipCheck, PLATFORM_SPECS, gradeOf, estimateRender, storyVariables, fillStory, localizeCaptions } from './pro.mjs';
+import { findRetakes, CENSOR_LISTS, censorSet, findCensorRanges, maskWord, timelineRanges, normalizeRegions, sourceAspect, sceneShots, shipCheck, PLATFORM_SPECS, gradeOf, estimateRender, storyVariables, fillStory, localizeCaptions } from './pro.mjs';
 import { mapCaptions } from '../public/captions.js';
 import { composeToFile, styleList, MOODS, MUSIC_ENGINE_VERSION, providerStatus, saveProviderKey, providerPrompt, elevenLabsCompose } from './music/index.mjs';
 
@@ -322,6 +322,8 @@ async function renderFormats(current, formats, preview, previewFormat = 'landsca
   let plan = override?.plan ?? validateClips(current.plan.clips, current.sources);
   const options = override?.options ?? current.options;
   plan = await withStabilization(current, plan);
+  // Each shot knows the shape of its source: redaction regions are mapped through the framing of every format.
+  plan = { ...plan, clips: plan.clips.map(c => ({ ...c, sourceAspect: sourceAspect(current.sources[c.sourceIndex]) })) };
   await ensureDataRoot(3 * 1024 ** 3);
   const results = [];
   current.warnings = [...current.sources.flatMap(s => s.featureWarnings ?? []), ...(current.plan.warnings ?? [])];
@@ -596,7 +598,7 @@ export async function duplicateProject(id, request = {}) {
   const project = {
     ...structuredClone({ ...source, musicAnalysis: source.musicAnalysis }), id: randomUUID(), revision: 1,
     name: String(request.name ?? `${source.name} (copy)`).trim().slice(0, 100) || `${source.name} (copy)`,
-    status: 'draft', progress: 0, message: `Copy of ${source.name} (revision ${source.revision}).`, warnings: [], exports: [],
+    status: 'draft', progress: 0, message: `Copy of ${source.name} (revision ${source.revision}).`, warnings: [], exports: [], derived: [],
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   };
   // the finish loop record belongs to the original: its renders, sheet and undo revisions are not the copy's
@@ -2248,7 +2250,9 @@ export async function retakesProject(id, request = {}) {
     if (!ops.length) throw new StudioError('NOTHING_TO_REMOVE', `only: none of ${request.only.join(', ')} is a retake number (0–${retakes.length - 1}).`);
   }
   const result = await dryEdit(id, request, `Retakes: ${ops.reduce((n, o) => n + o.ranges.length, 0)} repeated take(s) removed`, [...ops, { op: 'set_options', options: { allowJumpCuts: true } }]);
-  return { ...result, retakes, secondsRemoved: seconds, note };
+  // secondsRemoved: what this call removes (only the chosen retakes when `only` is given).
+  const removed = Array.isArray(request.only) ? Math.round(ops.reduce((s, o) => s + o.ranges.reduce((t, r) => t + r.end - r.start, 0), 0) * 100) / 100 : seconds;
+  return { ...result, retakes, secondsRemoved: removed, note };
 }
 function sourceToTimelineStart(clips, sourceIndex, time) {
   const hit = timelineRanges([{ sourceIndex, start: time, end: time + 30 }], clips)[0];
@@ -2279,12 +2283,12 @@ export async function censorProject(id, request = {}) {
     }
     hits.push(...found);
   }
-  const inEdit = timelineRanges(hits, project.plan.clips);
+  const inEdit = timelineRanges(hits, project.plan.clips, audioWindows(project.plan.clips)); // follows J/L-cut sound
   const report = hits.map(h => ({ sourceIndex: h.sourceIndex, start: h.start, end: h.end, word: h.word.split(' ').map(maskWord).join(' '), wordIndex: h.index, timeline: inEdit.find(t => t.sourceIndex === h.sourceIndex && t.index === h.index)?.start ?? null }));
   if (!hits.length) return { revision: project.revision, hits: [], count: 0, message: 'No listed word was found in the transcripts.' };
   if (request.dryRun === true && !Number.isInteger(request.revision)) request = { ...request, revision: project.revision };
   needRevision(request, 'censor the words');
-  const maskWords = request.maskCaptions === false ? [] : [...new Set(hits.flatMap(h => h.word.split(' ')))].slice(0, 200);
+  const maskWords = request.maskCaptions === false ? [] : [...new Set(hits.map(h => h.word))].slice(0, 200); // phrases stay phrases: only the whole phrase is starred
   const bleeps = hits.slice(0, 400).map(({ sourceIndex, start, end, mode: m }) => ({ sourceIndex, start, end, mode: m }));
   const result = await dryEdit(id, request, `Censor: ${hits.length} word(s) ${mode === 'mute' ? 'muted' : 'bleeped'}`, [{ op: 'set_options', options: { bleeps, maskWords } }]);
   return { ...result, hits: report, count: hits.length, inEdit: inEdit.length, mode, ...(hits.length > 400 ? { warnings: [`${hits.length - 400} hit(s) were left out: at most 400 censored ranges.`] } : {}),
@@ -2298,7 +2302,7 @@ export async function redactProject(id, request = {}) {
   if (!project.plan) throw new StudioError('PLAN_REQUIRED', 'Create an edit proposal first.');
   const action = request.action ?? 'add', current = project.options.regions ?? [];
   const view = (g, index) => ({ index, ...g });
-  if (action === 'list') return { revision: project.revision, regions: current.map(view), duration: project.plan.actualDuration, note: 'x, y, w, h are fractions of the frame (0–1), measured from the top-left; start/end are TIMELINE seconds (end null = to the end).' };
+  if (action === 'list') return { revision: project.revision, regions: current.map(view), duration: project.plan.actualDuration, note: 'x, y, w, h are fractions of the widescreen (16:9) frame (0–1), measured from the top-left; vertical, square and ultrawide renders hide the same picture area. start/end are TIMELINE seconds (end null = to the end).' };
   needRevision(request, `${action} a region`);
   let regions;
   if (action === 'clear') regions = [];
@@ -2319,7 +2323,7 @@ export async function redactProject(id, request = {}) {
 /** Cut a finished (pre-cut) video back into its shots at the measured scene changes. */
 export async function scenesProject(id, request = {}) {
   const project = await getProject(id);
-  if (!project.sources.some(s => s.motion?.length || s.scenes)) throw new StudioError('NOT_ANALYZED', 'Analyze the sources first (studio_analyze), then split by scene.');
+  if (!project.sources.some(s => s.motion?.length || s.scenes?.length)) throw new StudioError('NOT_ANALYZED', 'Analyze the sources first (studio_analyze), then split by scene.');
   const indices = request.sourceIndex !== undefined ? [Number(request.sourceIndex)] : project.sources.map((_, i) => i).filter(i => !project.sources[i].still);
   if (indices.some(i => !project.sources[i])) throw new StudioError('INVALID_ARGUMENTS', `sourceIndex: 0–${project.sources.length - 1}.`);
   const minShot = request.minShot ?? 0.8, per = Math.max(1, Math.floor(LIMITS.clips / indices.length));
@@ -2345,6 +2349,8 @@ export async function scenesProject(id, request = {}) {
 export async function checkProject(id, request = {}) {
   const project = await getProject(id);
   if (!project.plan) throw new StudioError('PLAN_REQUIRED', 'Create an edit proposal first.');
+  // studio_auto_edit's long-form platforms are checked against the YouTube rules, so the same {platform} works for both.
+  if (['trailer', 'vlog', 'film'].includes(request.platform)) request = { ...request, platform: 'youtube' };
   if (request.platform !== undefined && !PLATFORM_SPECS[request.platform]) throw new StudioError('INVALID_ARGUMENTS', `platform: ${Object.keys(PLATFORM_SPECS).join(', ')}.`);
   const review = await reviewProject(id);
   const videos = project.exports.filter(e => e.format !== 'stems' && e.format !== 'range' && e.format !== 'compare');
@@ -2622,7 +2628,13 @@ export async function estimateProject(id, request = {}) {
 }
 
 /** Files derived from a finished render: GIF, animated WebP, audio only, or a poster frame. */
+const CONVERT_FORMATS = Object.freeze(['gif', 'webp', 'mp3', 'm4a', 'wav', 'poster']);
 export async function convertExport(id, request = {}) {
+  // The HTTP route passes the raw body: the engine checks the same rules as the tool schema.
+  if (!CONVERT_FORMATS.includes(request.format)) throw new StudioError('INVALID_ARGUMENTS', `format: ${CONVERT_FORMATS.join(', ')}.`);
+  const integer = (name, lo, hi) => { const v = request[name]; if (v !== undefined && (!Number.isInteger(v) || v < lo || v > hi)) throw new StudioError('INVALID_ARGUMENTS', `${name}: a whole number ${lo}–${hi}.`); };
+  integer('width', 120, 3840); integer('fps', 2, 30); integer('colors', 16, 256);
+  for (const name of ['from', 'to', 'at']) if (request[name] !== undefined && !(Number.isFinite(request[name]) && request[name] >= 0)) throw new StudioError('INVALID_ARGUMENTS', `${name}: seconds (0 or more).`);
   const project = await getProject(id);
   const item = request.exportId ? project.exports.find(e => e.id === request.exportId) : project.exports.filter(e => e.format !== 'stems').at(-1);
   if (!item) throw new StudioError('EXPORT_NOT_FOUND', 'No export found. Render first (a preview is enough for a GIF).');
@@ -2637,7 +2649,7 @@ export async function convertExport(id, request = {}) {
   if (moving && to - from > 30) throw new StudioError('INVALID_RANGE', `A ${kind} may cover at most 30 s (this range is ${(to - from).toFixed(1)} s); pass from and to.`);
   if (['mp3', 'wav', 'm4a'].includes(kind) && !info.audio) throw new StudioError('INVALID_EXPORT', 'This render has no sound.');
   const dir = path.join(folder(id), 'derived'); await fs.mkdir(dir, { recursive: true });
-  const ext = kind === 'poster' ? 'jpg' : kind, out = path.join(dir, `${item.format}-${randomUUID().slice(0, 8)}.${ext}`);
+  const ext = kind === 'poster' ? 'jpg' : kind, out = safeResolveWithin(dir, `${String(item.format).replace(/[^a-z0-9]/gi, '') || 'render'}-${randomUUID().slice(0, 8)}.${ext}`);
   const width = Math.round(Math.min(request.width ?? (moving ? 480 : 1920), info.video?.width ?? 1920) / 2) * 2, fps = Math.min(request.fps ?? (kind === 'gif' ? 12 : 20), 30);
   const base = ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-protocol_whitelist', 'file,pipe', '-ss', from.toFixed(3), '-t', (to - from).toFixed(3), '-i', input];
   const args = kind === 'gif' ? [...base, '-an', '-filter_complex', `fps=${fps},scale=${width}:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=${request.colors ?? 128}:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`, '-loop', '0', out]

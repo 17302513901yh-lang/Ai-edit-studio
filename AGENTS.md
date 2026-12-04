@@ -39,7 +39,7 @@ Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your n
 - `studio_scenes {projectId, revision, sourceIndex?}` cuts a finished video into its shots.
 - `studio_estimate {projectId, formats?}` → seconds, bytes and disk need before a long render.
 - `studio_convert {projectId, format:"gif"|"webp"|"mp3"|"wav"|"poster"}` derives a file from a render.
-- `studio_localize {projectId}` → caption lines; `{action:"import", language, lines}` → a translated copy of the project.
+- `studio_localize {projectId}` → caption lines; `{action:"import", revision, language, lines}` → a translated copy of the project.
 - Overlays: `mode:"split"` + `position:"left"|"right"|"top"|"bottom"`; `key:"green"|"blue"|"#rrggbb"` removes a green screen.
 - Options: `waveform` (`off`/`bottom`/`center`), `regions`, `bleeps`, `maskWords`.
 - Story templates: `{{name}}` in any story text; `studio_apply {story, variables:{…}}`, or `rows:[{…}, …]` for one video per row.
