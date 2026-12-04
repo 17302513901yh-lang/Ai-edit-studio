@@ -12,6 +12,7 @@ import { filterColors } from './render.mjs';
 import { layout, totalDuration, sectionSpans } from '../public/edit-ops.js';
 import { curvesFor, clipEnergy } from '../public/insights.js';
 import { mapCaptions, toSrt, toVtt } from '../public/captions.js';
+import { maskText, censorSet } from './pro.mjs';
 import { CJK_RE, splitWords } from '../public/transcript.js';
 // Width in "Latin units" for the fixed-size font used by the publish pack:
 // Han / Hiragana / Katakana and full-width punctuation take twice the room of
@@ -288,6 +289,7 @@ export async function buildPublishPack(project, dir, request = {}, { brand = nul
     }
   } finally { await fs.rm(titleFile, { force: true }).catch(() => {}); }
   const cues = mapCaptions(project.options.captions ?? [], project.plan.clips, Number(project.options.captionOffset) || 0);
+  { const masked = censorSet(project.options.maskWords); if (masked.size) for (const c of cues) c.text = maskText(c.text, masked); }
   if (cues.length) {
     const srt = path.join(dir, 'captions.srt'); await fs.writeFile(srt, toSrt(cues), 'utf8'); files.push({ kind: 'captions', file: srt });
     const vtt = path.join(dir, 'captions.vtt'); await fs.writeFile(vtt, toVtt(cues), 'utf8'); files.push({ kind: 'captions', file: vtt });

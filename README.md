@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/site/assets/icon.png" alt="AI Edit Studio icon" width="96" height="96"></p>
 
-# AI Edit Studio — Director 0.12
+# AI Edit Studio — Director 0.13
 <p align="center"><b>Your footage. Your story. Your studio.</b><br>A local-first video editor for creators and their AI agents.</p>
 <p align="center"><a href="https://laaielichter.github.io/Ai-edit-studio/">Project website</a> · <a href="#install-and-start-windows-beta">Get started</a> · <a href="docs/INTEGRATIONS.md">Connect your agent</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
 
@@ -11,7 +11,7 @@
 ## One studio. Your final cut.
 
 A **local-first video editor** for creators, game developers and their agents. One engine with a
-pro timeline for people and the same 59 tools for agents (MCP, HTTP/OpenAPI, CLI). Your footage never
+pro timeline for people and the same 67 tools for agents (MCP, HTTP/OpenAPI, CLI). Your footage never
 leaves your machine; originals are only read.
 
 *Formerly Game Trailer Studio. Existing projects, storage paths, `GAME_TRAILER_STUDIO_*` settings and the
@@ -65,6 +65,13 @@ leaves your machine; originals are only read.
 - **Layers** — B-roll cutaways and picture-in-picture above the edit; the main sound keeps playing.
 - **Sound & motion** — J/L cuts per shot, punch-in zooms on the beat, stepped speed ramps, freeze frames.
 - **Pro audio** — voice enhance (de-noise, presence, de-ess) and a master loudness target (−14 LUFS by default).
+- **Retakes and censor** — repeated takes, false starts and stutters removed in one step; words bleeped or muted and
+  starred in captions and subtitle files.
+- **Split screen, green screen, audiogram** — layers side by side or keyed over the edit, and a waveform for podcasts.
+- **Blur and pixelate** — hide a face, a licence plate or a name for part of the edit.
+- **Ship gate** — one check with a grade and platform rules (length, aspect, size, loudness), a fix per issue, render
+  estimates, and GIF / WebP / MP3 / poster from any render.
+- **Templates with variables** — one story, a list of rows, one video per row. Translated captions land in a copy.
 - **For agents** — render QC (LUFS, peak, black/frozen, silence), a render queue, long-poll `studio_wait`, live SSE events
   and recipes (multi-step workflows in one call).
 

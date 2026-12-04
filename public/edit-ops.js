@@ -33,19 +33,27 @@ export function normalizeTexts(rows = []) {
   return rows.map(normalizeText).sort((a, b) => a.start - b.start);
 }
 /** Layers above the edit: B-roll cutaways (full) and picture-in-picture, in TIMELINE time. */
-export const OVERLAY_MODES = Object.freeze({ full: 'B-roll (full frame)', pip: 'Picture-in-picture' });
-export const OVERLAY_POSITIONS = Object.freeze({ 'top-right': 'Top right', 'top-left': 'Top left', 'bottom-right': 'Bottom right', 'bottom-left': 'Bottom left', center: 'Center' });
+export const OVERLAY_MODES = Object.freeze({ full: 'B-roll (full frame)', pip: 'Picture-in-picture', split: 'Split screen (half the frame)' });
+export const OVERLAY_POSITIONS = Object.freeze({ 'top-right': 'Top right', 'top-left': 'Top left', 'bottom-right': 'Bottom right', 'bottom-left': 'Bottom left', center: 'Center', left: 'Left half', right: 'Right half', top: 'Top half', bottom: 'Bottom half' });
+export const SPLIT_SIDES = Object.freeze(['left', 'right', 'top', 'bottom']);
+/** Chroma key colour of an overlay: a name or #rrggbb; '' = no key. */
+export const KEY_COLORS = Object.freeze({ green: '#00ff00', blue: '#0000ff' });
 export function normalizeOverlay(value = {}, index = 0) {
   const n = (v, d, a, b, name) => { const x = v === undefined || v === '' ? d : Number(v); if (!Number.isFinite(x) || x < a || x > b) throw new EditError(`Overlay ${index + 1}: ${name} must be ${a}–${b}.`, 'INVALID_OVERLAY'); return Math.round(x * 1000) / 1000; };
   const sourceIndex = Number(value.sourceIndex);
   if (!Number.isInteger(sourceIndex) || sourceIndex < 0 || sourceIndex >= LIMITS.sources) throw new EditError(`Overlay ${index + 1}: unknown source.`, 'INVALID_OVERLAY');
   const start = n(value.start, 0, 0, LIMITS.sourceSeconds, 'start'), end = n(value.end, start + 3, 0, LIMITS.sourceSeconds, 'end');
   if (end - start < LIMITS.minSource) throw new EditError(`Overlay ${index + 1}: at least ${LIMITS.minSource} s.`, 'INVALID_OVERLAY');
-  const mode = value.mode ?? 'full', position = value.position ?? 'top-right';
-  if (!OVERLAY_MODES[mode]) throw new EditError(`Overlay ${index + 1}: mode full or pip.`, 'INVALID_OVERLAY');
+  const mode = value.mode ?? 'full', position = value.position ?? (mode === 'split' ? 'right' : 'top-right');
+  if (!OVERLAY_MODES[mode]) throw new EditError(`Overlay ${index + 1}: mode full, pip or split.`, 'INVALID_OVERLAY');
   if (!OVERLAY_POSITIONS[position]) throw new EditError(`Overlay ${index + 1}: position ${Object.keys(OVERLAY_POSITIONS).join('/')}.`, 'INVALID_OVERLAY');
+  // A split takes one half of the frame; a corner or "center" is not a half, and a half is not a corner.
+  if ((mode === 'split') !== SPLIT_SIDES.includes(position)) throw new EditError(`Overlay ${index + 1}: ${mode === 'split' ? `a split needs position ${SPLIT_SIDES.join('/')}` : `position ${position} is only for mode split`}.`, 'INVALID_OVERLAY');
+  const rawKey = String(value.key ?? '').trim().toLowerCase(), key = KEY_COLORS[rawKey] ?? rawKey;
+  if (key && !/^#[0-9a-f]{6}$/.test(key)) throw new EditError(`Overlay ${index + 1}: key must be green, blue or a #rrggbb colour.`, 'INVALID_OVERLAY');
   return { sourceIndex, start, end, at: n(value.at, 0, 0, LIMITS.editSeconds, 'at'), mode, position, size: n(value.size, 0.32, 0.15, 0.7, 'size'),
-    gain: n(value.gain, 0, 0, 2, 'gain'), fade: n(value.fade, mode === 'full' ? 0 : 0.2, 0, 1, 'fade') };
+    gain: n(value.gain, 0, 0, 2, 'gain'), fade: n(value.fade, mode === 'pip' ? 0.2 : 0, 0, 1, 'fade'),
+    ...(key ? { key, keySimilarity: n(value.keySimilarity, 0.3, 0.01, 1, 'keySimilarity'), keyBlend: n(value.keyBlend, 0.08, 0, 1, 'keyBlend') } : {}) };
 }
 export function normalizeOverlays(rows = []) {
   if (!Array.isArray(rows) || rows.length > LIMITS.overlays) throw new EditError(`At most ${LIMITS.overlays} overlays.`, 'INVALID_OVERLAY');

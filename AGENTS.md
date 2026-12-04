@@ -1,7 +1,7 @@
 # AI Edit Studio — agent quickstart (English)
 
 AI Edit Studio is a **local-first video editor** (Windows beta; Node 20+ and FFmpeg). One engine,
-four doors for agents, all exposing the **same 59 tools with the same JSON schemas**:
+four doors for agents, all exposing the **same 67 tools with the same JSON schemas**:
 
 | Door | How | Best for |
 | --- | --- | --- |
@@ -17,6 +17,23 @@ four doors for agents, all exposing the **same 59 tools with the same JSON schem
 Set up every agent app at once: `node cli.mjs install` (see INSTALL.md). The server listens on `http://127.0.0.1:32146` (env `GAME_TRAILER_STUDIO_PORT`). CLI and MCP start
 the hidden daemon when needed; HTTP callers start it with `node server.mjs` or the start script.
 Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your name on every revision.
+
+## New in 0.13 — retakes, censor, split screen, green screen and a ship gate (67 tools)
+
+- `studio_check {projectId, platform?}` is the one call before delivery: review + QC of the newest render + platform rules →
+  `pass`, `grade` (AAA…C) and `issues[]`, each with a `fix`. Ship at `pass:true`.
+- `studio_retakes {projectId, revision, dryRun?}` removes repeated takes, false starts and stutters (needs a transcript).
+- `studio_censor {projectId, revision, mode:"bleep"|"mute", words?}` bleeps words and stars them in captions and subtitle files.
+- `studio_redact {projectId, revision, x, y, w, h, from?, to?, mode:"blur"|"pixelate"|"box"}` hides a region (fractions of the frame).
+- `studio_scenes {projectId, revision, sourceIndex?}` cuts a finished video into its shots.
+- `studio_estimate {projectId, formats?}` → seconds, bytes and disk need before a long render.
+- `studio_convert {projectId, format:"gif"|"webp"|"mp3"|"wav"|"poster"}` derives a file from a render.
+- `studio_localize {projectId}` → caption lines; `{action:"import", language, lines}` → a translated copy of the project.
+- Overlays: `mode:"split"` + `position:"left"|"right"|"top"|"bottom"`; `key:"green"|"blue"|"#rrggbb"` removes a green screen.
+- Options: `waveform` (`off`/`bottom`/`center`), `regions`, `bleeps`, `maskWords`.
+- Story templates: `{{name}}` in any story text; `studio_apply {story, variables:{…}}`, or `rows:[{…}, …]` for one video per row.
+- Answers carry a compact project (`view:"summary"`). Use `studio_get` for the whole project and `studio_timeline` for clips.
+- MCP: set `AI_EDIT_STUDIO_TOOLS=core` for a short tool list; skills are served as prompts; reads and waits run side by side.
 
 ## New in 0.12 — captions, chapters and a friendlier CLI (still 59 tools)
 
@@ -111,7 +128,8 @@ Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your n
 ```text
 studio_create {name, inputs:[...]}                    → projectId
 studio_auto_edit {projectId, platform:"tiktok", hookText:"WAIT FOR IT", cta:"Follow for part 2", render:true}
-studio_get (poll until status "ready")                 → project.autoEdit = report, exports
+studio_wait {projectId, until:"idle"}                   → repeat until idle (no polling loops)
+studio_check {projectId, platform:"tiktok"}             → pass, grade and a fix per issue
 studio_storyboard {projectId, exportId}                → look at the real render
 studio_publish_pack {projectId, title:"…"}             → thumbnails, covers, SRT/VTT, chapters, post drafts
 ```
