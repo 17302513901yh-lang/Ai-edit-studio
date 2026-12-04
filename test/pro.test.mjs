@@ -390,4 +390,28 @@ test('story templates: variables, rows and missing values through the engine', a
   assert.equal(plain.variables, undefined); assert.equal(plain.name, 'Plain');
 });
 
+test('values outside their range are refused or reported, not quietly replaced', { skip: !tools.ffmpeg || !tools.ffprobe ? 'FFmpeg not installed' : false, timeout: 60_000 }, async () => {
+  const studio = await import('../src/studio.mjs');
+  const file = path.join(root, 'clamp.mp4');
+  const made = spawnSync(tools.ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=12', '-f', 'lavfi', '-i', 'sine=f=330:d=12', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', file], { encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+  let p = await studio.createProject({ name: 'clamp', inputs: [file, file] });
+  const edit = async operations => { const r = await studio.editProject(p.id, { revision: p.revision, operations }); p = r.project; return r; };
+  await edit([{ op: 'replace', clips: [{ sourceIndex: 0, start: 0, end: 1 }, { sourceIndex: 0, start: 2, end: 3 }, { sourceIndex: 0, start: 4, end: 10 }] }]);
+  // A 3 s transition between two 1 s shots renders as 0.5 s: the answer says so, once.
+  const long = await edit([{ op: 'set', clip: 1, transition: 'fade', transitionSeconds: 3 }]);
+  assert.equal(long.warnings.length, 1); assert.match(long.warnings[0], /shot 2: 3 s → 0\.5 s/);
+  assert.equal((await edit([{ op: 'set', clip: 2, gain: 0.5 }])).warnings, undefined, 'an unrelated change does not repeat it');
+  assert.equal((await edit([{ op: 'set', clip: 2, transition: 'fade', transitionSeconds: 0.4 }])).warnings, undefined, 'a transition that fits is silent');
+  // Comments belong inside the edit.
+  await assert.rejects(() => studio.commentsProject(p.id, { action: 'add', text: 'late', time: 999 }), e => e.code === 'INVALID_ARGUMENTS' && /after the end of the edit \(0–/.test(e.message));
+  await assert.rejects(() => studio.commentsProject(p.id, { action: 'add', text: 'early', time: -1 }), e => e.code === 'INVALID_ARGUMENTS');
+  assert.equal((await studio.commentsProject(p.id, { action: 'add', text: 'ok', time: 2 })).comment.time, 2);
+  // Music drops outside the music, the same camera twice, formats on a preview.
+  await assert.rejects(() => studio.musicProject(p.id, { revision: p.revision, drops: [900], duration: 4 }), e => e.code === 'INVALID_ARGUMENTS' && /between 0 and 4 s\); not 900/.test(e.message));
+  await assert.rejects(() => studio.multicamProject(p.id, { revision: p.revision, cameras: [0, 0] }), e => e.code === 'INVALID_ARGUMENTS' && /twice/.test(e.message));
+  await assert.rejects(() => studio.multicamProject(p.id, { revision: p.revision, cameras: [0, 7] }), e => e.code === 'INVALID_ARGUMENTS' && /source 7 does not exist/.test(e.message));
+  await assert.rejects(() => studio.exportProject(p.id, { revision: p.revision, preview: true, formats: ['uhd'] }), e => e.code === 'INVALID_EXPORT' && /leave out formats/.test(e.message));
+});
+
 test.after(async () => { await fs.rm(root, { recursive: true, force: true }).catch(() => {}); });

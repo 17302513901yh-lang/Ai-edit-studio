@@ -319,7 +319,7 @@ export class Player {
     if (!o) { if (!el.hidden) { el.hidden = true; el.pause(); } return; }
     const url = new URL(this.mediaUrl('source', o.sourceIndex), location.href).href;
     if (el.src !== url) el.src = url;
-    el.className = `stage-layer ${o.mode} ${o.position}`;
+    el.className = `stage-layer ${o.mode} ${o.position}${o.key ? ' keyed' : ''}`;
     el.style.setProperty('--layer-size', `${Math.round((o.size ?? 0.32) * 100)}%`);
     el.style.filter = this.liveLook ? cssLook(this.options, {}) : 'none';
     el.hidden = false;
@@ -328,8 +328,24 @@ export class Player {
     if (this.playing && el.paused) el.play().catch(() => {}); else if (!this.playing && !el.paused) el.pause();
   }
 
+  /** Outlines of the hidden areas (blur, pixelate, box) that are active at this time. */
+  regions(t) {
+    const root = this.regionEl ??= this.stage.querySelector('#stage-regions');
+    if (!root) return;
+    const active = this.mode === 'program' && this.rows.length ? (this.options.regions ?? []).filter(g => t >= (g.start ?? 0) && (g.end == null || t < g.end)) : [];
+    const key = active.map(g => `${g.x}|${g.y}|${g.w}|${g.h}|${g.mode}|${g.color}`).join(';');
+    if (root.dataset.key === key) return;
+    root.dataset.key = key;
+    root.replaceChildren(...active.map(g => {
+      const box = document.createElement('i'); box.className = g.mode ?? 'blur';
+      Object.assign(box.style, { left: `${g.x * 100}%`, top: `${g.y * 100}%`, width: `${g.w * 100}%`, height: `${g.h * 100}%` });
+      if (g.mode === 'box') box.style.background = g.color || '#000000';
+      return box;
+    }));
+  }
+
   overlay(t) {
-    this.layer(t);
+    this.layer(t); this.regions(t);
     const { title, caption, end, texts } = this.overlays, o = this.options;
     if (texts) {
       const program = this.mode === 'program' && this.liveLook && this.rows.length;
