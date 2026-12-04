@@ -18,6 +18,17 @@ Set up every agent app at once: `node cli.mjs install` (see INSTALL.md). The ser
 the hidden daemon when needed; HTTP callers start it with `node server.mjs` or the start script.
 Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your name on every revision.
 
+## New in 0.14 — watch and fix (68 tools)
+
+- `studio_watch {projectId, platform?, exportId?}` watches and listens to the finished render: text and caption
+  contrast, the TikTok/Reels/Shorts/Story interface zones (9:16 only), text over captions, text out of the frame or up
+  too briefly, `DEAD_AIR`, `ABRUPT_END`, and with a transcript `CUT_MID_WORD` and `ENDS_MID_SENTENCE`. It includes
+  everything `studio_check` reports, in one score and grade.
+- `{action:"fix", revision, apply?:"safe"|"all", maxPasses?}` runs the finish loop as a job; `studio_wait`, then
+  `{action:"report", image:true}` → `passes`, `fixed`, `remaining`, the final `file`, a before/after sheet and `undo`.
+- Limits: at most 12 texts and 6 caption cues per render; the fixed `title`, `endTitle` and `label` are not measured.
+  Details below in [Watch and fix](#watch-and-fix-studio_watch) and in [docs/WATCH.md](docs/WATCH.md).
+
 ## New in 0.13 — retakes, censor, split screen, green screen and a ship gate (67 tools)
 
 - `studio_check {projectId, platform?}` is the one call before delivery: review + QC of the newest render + platform rules →
@@ -138,7 +149,8 @@ studio_watch {projectId, action:"report", image:true}               → passes, 
 ```
 
 Safe fixes are applied without asking; creative ones (delete, move or trim a shot, snap the cuts to the beat, a fade,
-a silence cut under a voice-over) only with `apply:"all"`. One revision per pass, a pass that lowers the score is
+a silence cut under a voice-over or before a text, marker, effect or layer, or in footage another shot also plays)
+only with `apply:"all"`. One revision per pass, a pass that lowers the score is
 taken back, `dryRun:true` shows the plan. Needs a running Studio 0.14 or later. Guide: [docs/WATCH.md](docs/WATCH.md).
 
 ## Fastest path (Director mode)

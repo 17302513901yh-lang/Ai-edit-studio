@@ -1,4 +1,4 @@
-Follows AGENT-GUIDE.md as of version 0.12; the tool table and `add_overlay` follow version 0.13
+Follows AGENT-GUIDE.md as of version 0.12; `add_overlay` follows version 0.13 and the tool table version 0.14
 
 # AI Edit Studio — agent and vibe-editing interface (English)
 

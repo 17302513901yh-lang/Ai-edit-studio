@@ -1,6 +1,6 @@
 ---
 name: quality-gate
-description: The delivery checklist for AI Edit Studio — review the edit, render a preview, inspect the REAL render, measure it with studio_qc (loudness, true peak, black/frozen picture, silences, duration) and only then render finals and report. Use before saying any video is done, when a render "looks wrong", or when a client/creator needs a deliverable they can post as-is.
+description: The delivery checklist for AI Edit Studio — review the edit, render a preview, inspect the REAL render, measure it with studio_qc (loudness, true peak, black/frozen picture, silences, duration), let studio_watch watch and fix it (unreadable text, text under the app's buttons, dead air, cuts inside a word) and only then render finals and report. Use before saying any video is done, when a render "looks wrong", or when a client/creator needs a deliverable they can post as-is.
 ---
 
 # Quality gate — nothing is "done" before it passes

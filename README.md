@@ -20,6 +20,34 @@ leaves your machine; originals are only read.
 
 ## What it does
 
+**New in 0.14 — watch and fix**
+
+- **The director's review of the finished render** (`studio_watch`) — an agent cannot see or hear its own result, so
+  the studio watches and listens for it. Every text and a sample of the captions are drawn again exactly as the render
+  draws them, at the render's own size, so their real place is known. It reports:
+  - text and captions that are hard to read against the picture behind them (a measured contrast ratio);
+  - text and captions under the interface of TikTok, Reels, Shorts and Stories (9:16 renders), text over captions,
+    letters cut off at the edge and text that is on screen too briefly to read;
+  - dead air in the final mix and a chopped-off ending;
+  - with a transcript, a cut inside a spoken word and an ending in the middle of a sentence.
+
+  Each issue has a time and, where one exists, a fix marked `safe` or `creative`. Everything `studio_check` reports is
+  in the same answer, with one score and grade.
+- **The finish loop** (`action:"fix"`) — a draft render, watch, the fixes of that pass as one revision, render and watch
+  again, until nothing fixable is left (3 passes by default, at most 5). A pass that lowers the score is taken back and
+  a fix is never tried twice. It ends with the final render, a before/after contact sheet and the `studio_restore`
+  call that undoes the whole loop. `dryRun:true` shows the plan first.
+- **Safe means safe** — on its own the loop removes no footage but measured silence, reorders nothing and moves no cut
+  except out of a spoken word or to let the last sentence finish; it may move a text or the captions, put them on a
+  box or keep a text up longer. Snapping cuts to
+  the beat, deleting or trimming a shot for another reason, a fade-out, or a silence cut that a voice-over, a later
+  text or layer, or another shot of the same footage depends on are creative: applied only with `apply:"all"`.
+- **In the editor and the terminal** — the Check tab has **Watch the render** (*Watch the last render* with a *Go to*
+  and a fix button per issue, and *Watch and fix*); `node cli.mjs studio watch --action fix --wait` follows the loop.
+- **Limits** — measurements, not taste. Up to 12 texts and 6 caption cues per render; the fixed opening title, end
+  title and label are not measured; Shorts and Stories use a generic centred safe box, not the apps' own buttons.
+  Guide: [docs/WATCH.md](docs/WATCH.md).
+
 **New in 0.13 — retakes, censor, split screen, green screen and a ship gate**
 
 - **Retakes** (`studio_retakes`) — repeated takes, false starts and stutters are found in the transcript and removed in
@@ -34,11 +62,6 @@ leaves your machine; originals are only read.
 - **Ship gate** (`studio_check`) — one check before you deliver: the edit review, the measured render and the rules
   of a platform (TikTok, Reels, Shorts, story, feed, YouTube, X, LinkedIn, WhatsApp, podcast: length, aspect, file
   size, loudness) give `pass`, a grade from AAA to C and a fix per issue.
-- **Watch and fix** (`studio_watch`) — the director's review of the finished render, and a loop that repairs it.
-  It measures where every text and caption really lands, whether the picture behind it leaves it readable, whether
-  TikTok, Reels or Shorts cover it with their buttons, dead air, a chopped-off ending and, with a transcript, cuts
-  inside a word and an ending in the middle of a sentence. `action:"fix"` applies the fixes, renders again and watches
-  again until nothing fixable is left, then gives a before/after sheet. See [docs/WATCH.md](docs/WATCH.md).
 - **Before and after the render** — `studio_estimate` predicts render time, file size and disk need per format;
   `studio_convert` makes a GIF, animated WebP, MP3, M4A, WAV or poster image from a render.
 - **Finished video back into shots** (`studio_scenes`) — cut a pre-cut video at its measured scene changes.

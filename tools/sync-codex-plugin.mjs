@@ -35,7 +35,7 @@ export async function expectedFiles() {
     interface: {
       displayName: 'AI Edit Studio',
       shortDescription: 'Edit video locally: shorts, clips, captions, music, QC.',
-      longDescription: 'A local video editor Codex can drive: raw footage or a long video in, checked platform-ready renders out (TikTok, Reels, Shorts, YouTube, Steam). Every change is an undoable revision, every render is measured (loudness, peaks, black frames). Nothing is uploaded or posted.',
+      longDescription: 'A local video editor Codex can drive: raw footage or a long video in, checked platform-ready renders out (TikTok, Reels, Shorts, YouTube, Steam). Every change is an undoable revision, every render is measured (loudness, peaks, black frames) and can be watched and fixed (unreadable text, text under the app\'s buttons, dead air, cuts inside a word). Nothing is uploaded or posted.',
       developerName: 'AI Edit Studio',
       category: 'Productivity',
       capabilities: ['Interactive', 'Read', 'Write'],

@@ -1,8 +1,12 @@
 # AI Edit Studio — agent- en vibe-editinterface — Director 0.14
 
-> **Nieuw: `studio_watch` (kijken en herstellen).** Meet in de render zelf waar tekst en ondertitels staan, hun
-> contrast, de knoppenzones van TikTok/Reels/Shorts, stiltes en sneden midden in een woord; `action:"fix"` past de
-> oplossingen toe, rendert en kijkt opnieuw, daarna `studio_wait` en `action:"report"`. Zie `docs/WATCH.md`.
+> **Nieuw in 0.14 (68 tools) — kijken en herstellen met `studio_watch`.** Meet in de render zelf waar tekst en
+> ondertitels staan, hun contrast, de knoppenzones van TikTok/Reels/Shorts/Story (alleen 9:16), tekst over
+> ondertitels, tekst die te kort in beeld is, stiltes, een afgekapt einde en, met een transcript, sneden midden in een
+> woord of zin; alles van `studio_check` zit in hetzelfde antwoord. `action:"fix"` past per ronde de veilige
+> oplossingen toe als één revisie, rendert en kijkt opnieuw (een slechtere ronde wordt teruggedraaid), daarna
+> `studio_wait` en `action:"report"` (voor/na-overzicht en `undo`). Hooguit 12 teksten en 6 ondertitelregels per
+> render; de vaste `title`, `endTitle` en `label` worden niet gemeten. Zie `docs/WATCH.md`.
 >
 > **Nieuw in 0.13 (67 tools) — retakes, piep, split screen, green screen en een eindcontrole.** `studio_check`
 > (eindcontrole vóór oplevering: review + QC van de nieuwste render + platformregels → `pass`, cijfer AAA…C en
