@@ -1,4 +1,4 @@
-Follows AGENT-GUIDE.md as of version 0.12
+Follows AGENT-GUIDE.md as of version 0.12; the tool table and `add_overlay` follow version 0.13
 
 # AI Edit Studio — agent and vibe-editing interface (English)
 
@@ -60,7 +60,7 @@ are verified locally with a test client.
 
 ## Tools
 
-`studio_schema` is the source of truth. Call it first: it returns the current tool names, limits, edit operations, templates and time conventions for this version. The studio exposes the **same 59 tools with the same JSON schemas** through all four agent doors (MCP stdio, the JSON CLI, HTTP/OpenAPI and the plugins) — see `AGENTS.md` for how to connect. Everything below is the output of `node cli.mjs studio schema` on version 0.12.0. Tool names and option names are exact; ask the schema instead of inventing fields.
+`studio_schema` is the source of truth. Call it first: it returns the current tool names, limits, edit operations, templates and time conventions for this version. The studio exposes the **same 67 tools with the same JSON schemas** through all four agent doors (MCP stdio, the JSON CLI, HTTP/OpenAPI and the plugins) — see `AGENTS.md` for how to connect. Everything below is the output of `node cli.mjs studio schema` on version 0.12.0. Tool names and option names are exact; ask the schema instead of inventing fields.
 
 | Tool | What it does |
 | --- | --- |
@@ -122,6 +122,14 @@ are verified locally with a test client.
 | `studio_apply` | STORY: build a whole short from one aes.story/1 JSON document. |
 | `studio_guide` | Read-only reference for the story format and other build topics. |
 | `studio_music` | Compose an original local track, use your own file, or generate online with your own key. |
+| `studio_retakes` | Remove repeated takes and false starts found in the transcript, keeping the last take (or the first). |
+| `studio_censor` | Bleep or mute words from a list or your own, in the sound and as stars in captions and SRT/VTT. |
+| `studio_redact` | Blur, pixelate or box a rectangle of the picture for a timeline range (fixed in the frame, no tracking). |
+| `studio_scenes` | Cut a finished video back into its shots at the measured scene changes. |
+| `studio_check` | Ship gate: edit review, render QC and platform rules in one answer with pass, grade and a fix per issue. |
+| `studio_estimate` | Predicted render time, file size and disk need per format; nothing is rendered. |
+| `studio_convert` | Derive a GIF, animated WebP, MP3, M4A, WAV or poster JPEG from a finished render. |
+| `studio_localize` | Export caption lines for translation and import them into a copy of the project. |
 | `studio_render` | Start export from the saved revision; formats are separate renders, never uploads. |
 
 Changing an existing edit needs its current `revision` (from `studio_get`). Use only fields listed by `studio_schema`: no raw FFmpeg commands and no invented source paths inside clips. Clips are non-overlapping intervals of the original source; changing their speed changes the output duration. The finale is the last usable source period after trims, not a semantically detected landing — check that the chosen interval really is the one you want.
@@ -153,7 +161,7 @@ the shapes below are the `operations` map from `studio_schema`.
 | `remove_marker` | `{op:"remove_marker", index}` |
 | `punch_in` | `{op:"punch_in", clip\|clips\|"all", seconds?:2 \| times?:[timeline s] \| (beats), every?:2, zoom?:1.15, focusX?, focusY?} — jump-zoom style: split at beats, every N s or given times, and alternate a tighter crop` |
 | `speed_ramp` | `{op:"speed_ramp", clip, from:1, to:0.5, steps:4} — stepped speed ramp (the shot is split into steps with interpolated speed)` |
-| `add_overlay` | `{op:"add_overlay", sourceIndex, start, end (SOURCE s), at (TIMELINE s), mode:"full"\|"pip", position?:"top-right"\|…, size?:0.32, gain?:0, fade?} — B-roll cutaway over the edit (main sound continues) or picture-in-picture` |
+| `add_overlay` | `{op:"add_overlay", sourceIndex, start, end (SOURCE s), at (TIMELINE s), mode:"full"\|"pip"\|"split", position?:"top-right"\|… (split: "left"\|"right"\|"top"\|"bottom"), size?:0.32, gain?:0, fade?, key?:"green"\|"blue"\|"#rrggbb", keySimilarity?:0.3, keyBlend?:0.08} — B-roll cutaway over the edit (main sound continues), picture-in-picture, or a split screen (the layer takes one half, the centre of the edit the other); key removes a green/blue screen` |
 | `update_overlay` | `{op:"update_overlay", index, ...fields}` |
 | `remove_overlay` | `{op:"remove_overlay", index}` |
 | `add_text` | `{op:"add_text", start, end?, text, style?:"title"\|"lower"\|"big"\|"note"\|"callout", position?:"center"\|"low"\|"high"\|"left-low"\|"left-high"} — on-screen text in TIMELINE seconds (title cards, lower thirds); not captions` |
