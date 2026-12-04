@@ -43,7 +43,7 @@
         <button id="welcome-agent" class="ghost big">Connect your agent</button><a class="ghost big" href="launch.html">Product page ↗</a></div>
       <ul class="proof">
         <li><b>100% local</b> No upload, no account, originals stay untouched</li>
-        <li><b>Agent-native</b> 67 tools via MCP, HTTP/OpenAPI and CLI · atomic edits, storyboard & review</li>
+        <li><b>Agent-native</b> 68 tools via MCP, HTTP/OpenAPI and CLI · atomic edits, storyboard & review</li>
         <li><b>Edit once</b> 16:9, 9:16, 1:1, 4:5 and WhatsApp from one timeline · up to 20 minutes</li>
       </ul>
     </div>
@@ -207,6 +207,12 @@
         <div class="row-actions"><button id="fix-all" class="secondary" disabled>Apply all safe fixes</button></div>
         <ol id="issues" class="issues"></ol>
         <p class="help">Measured heuristics: motion, sound, black frames, timing. No judgement about story or taste.</p>
+        <h3>Watch the render</h3>
+        <p class="help">Looks at and listens to the finished render: where text and captions land, whether they can be read there, the buttons an app puts over them, dead air and cuts inside a word.</p>
+        <label>Made for<select id="watch-platform"><option value="">No platform</option><option value="tiktok">TikTok</option><option value="reels">Instagram Reels</option><option value="shorts">YouTube Shorts</option><option value="story">Instagram Story</option><option value="feed">Instagram feed</option><option value="youtube">YouTube</option><option value="x">X</option><option value="linkedin">LinkedIn</option><option value="whatsapp">WhatsApp</option><option value="podcast">Podcast video</option></select></label>
+        <label class="toggle"><input id="watch-all" type="checkbox"> Also apply fixes that delete or move shots</label>
+        <div class="row-actions"><button id="watch-run" class="secondary" type="button">Watch the last render</button><button id="watch-fix" class="primary" type="button" title="Renders a draft, applies the fixes, renders and watches again until nothing fixable is left, then renders the final version">Watch and fix</button></div>
+        <div id="watch-result" class="watch-result" aria-live="polite"></div>
       </div>
 
       <div class="tab-body form" data-panel="style" hidden>

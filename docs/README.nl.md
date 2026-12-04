@@ -7,7 +7,7 @@ met de oude naam. De GitHub-repository is niet hernoemd.
 
 ## Director 0.13 — retakes, piep, split screen, green screen en een eindcontrole
 
-De nieuwste versie: 67 tools voor agents (MCP, HTTP/OpenAPI, CLI) en dezelfde functies in de editor. Alles tussen 0.4.1
+De nieuwste versie: 68 tools voor agents (MCP, HTTP/OpenAPI, CLI) en dezelfde functies in de editor. Alles tussen 0.4.1
 en 0.13 (Director-modus, monteren via tekst, geanimeerde ondertitels, lange montages, muziek-engine, story-documenten)
 staat in de Engelse [README](../README.md) en de [changelog](../CHANGELOG.md).
 
@@ -23,6 +23,11 @@ staat in de Engelse [README](../README.md) en de [changelog](../CHANGELOG.md).
 - **Eindcontrole** (`studio_check`): één controle vóór oplevering. De montagereview, de gemeten render en de regels
   van een platform (TikTok, Reels, Shorts, story, feed, YouTube, X, LinkedIn, WhatsApp, podcast: lengte, beeldverhouding,
   bestandsgrootte, luidheid) geven `pass`, een cijfer van AAA tot C en per probleem een oplossing.
+- **Kijken en herstellen** (`studio_watch`): de eindredactie van de render zelf. Het meet waar elke tekst en
+  ondertitel echt staat, of het beeld erachter de letters leesbaar laat, of TikTok, Reels of Shorts er knoppen
+  overheen zetten, stiltes, een afgekapt einde en, met een transcript, sneden midden in een woord of zin.
+  `action:"fix"` past de oplossingen toe, rendert opnieuw en kijkt opnieuw tot er niets meer te herstellen is, en
+  geeft een voor/na-overzicht. Zie [WATCH.md](WATCH.md).
 - **Voor en na de render:** `studio_estimate` voorspelt rendertijd, bestandsgrootte en schijfruimte per formaat;
   `studio_convert` maakt een GIF, geanimeerde WebP, MP3, M4A, WAV of posterbeeld van een render.
 - **Kant-en-klare video terug naar shots** (`studio_scenes`): knipt een al gemonteerde video op de gemeten scènewissels.

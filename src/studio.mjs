@@ -2522,6 +2522,10 @@ export async function watchProject(id, request = {}) {
   const started = await operation(id, 'rendering', async p => {
     const log = { status: 'running', startedAt: new Date().toISOString(), platform: request.platform ?? null, format, apply, maxPasses, revisionBefore: p.revision, passes: [] };
     p.watch = log;
+    try { await finishLoop(p, log); }
+    catch (e) { Object.assign(log, { status: 'failed', finishedAt: new Date().toISOString(), error: `${e.code ?? 'FAILED'}: ${String(e.message).slice(0, 300)}`, revisionAfter: p.revision }); throw e; }
+  }, request.revision);
+  async function finishLoop(p, log) {
     const draft = async label => { p.message = `Finish loop: rendering ${label}…`; return (await renderFormats(p, ['preview'], true, shape))[0]; };
     const measure = async (item, isDraft) => { p.message = 'Finish loop: watching the render…'; emitProject(p); return watchExport(p, item, { platform: request.platform ?? null, draft: isDraft }); };
     let item = await draft('the first draft');
@@ -2595,7 +2599,7 @@ export async function watchProject(id, request = {}) {
     } catch (e) { log.proofError = String(e.message).slice(0, 200); }
     log.summary = `${applied.length} fix(es) in ${log.passes.filter(x => x.pass > 0 && x.applied.length && !x.reverted).length} pass(es): ${log.before.grade} ${log.before.score} → ${log.after.grade} ${log.after.score}; ${log.remaining.length} issue(s) left${log.reverted ? '; one pass was taken back' : ''}.`;
     p.message = `Finish loop ready: ${log.summary}`;
-  }, request.revision);
+  }
   return { project: started, started: true, plan: { platform: request.platform ?? null, format, draftShape: shape, apply, maxPasses, finalRender: request.final !== false },
     next: 'The loop runs as a job. studio_wait {projectId}, then studio_watch {projectId, action:"report"} for the passes, what was fixed, what is left and the before/after sheet.' };
 }

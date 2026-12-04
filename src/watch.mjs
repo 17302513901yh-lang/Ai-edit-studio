@@ -165,9 +165,10 @@ export function listen(envelope, { duration, fadeIn = 0, fadeOut = 0, min = 1.5,
       }
     }
   }
-  // Sound that is still at full level in the last 60 ms is chopped off, unless the picture fades out with it.
-  const tail = db.subarray(Math.max(0, db.length - 3));
-  const tailLevel = tail.length ? Math.max(...tail) : -120;
+  // Sound that holds its level through every window of the last tenth of a second runs into the end of the file:
+  // no pause, no fade. (The decoder may drop the last few hundredths, so "the last frame" cannot be claimed.)
+  const tail = db.subarray(Math.max(0, db.length - 5));
+  const tailLevel = tail.length ? Math.min(...tail) : -120;
   const abruptEnd = hasSound && fadeOut < 0.05 && tailLevel > Math.max(-32, program - 12) ? { level: r2(tailLevel) } : null;
   return { hasSound, programLevel: r2(program), threshold: r2(threshold), deadAir: ranges, abruptEnd, silentShare: r3(silentShare) };
 }
@@ -185,7 +186,7 @@ export function soundIssues(heard, { duration, anchoredAfter = () => false }) {
       measured: { start: d.start, end: d.end }, ...(fixable ? { fix: { label: `Cut ${r2(d.cut.to - d.cut.from)} s of silence${pinned ? ' (texts, markers, effects and layers after it keep their times: move them too)' : ''}`, ...(pinned ? { creative: true } : {}),
         operations: [{ op: 'delete_range', from: d.cut.from, to: d.cut.to }] } } : {}) });
   }
-  if (heard.abruptEnd) issues.push({ severity: 'tip', code: 'ABRUPT_END', time: r2(duration), message: `The sound is still at ${heard.abruptEnd.level} dBFS in the last frame: it is chopped off, not ended.`,
+  if (heard.abruptEnd) issues.push({ severity: 'tip', code: 'ABRUPT_END', time: r2(duration), message: `The sound runs at ${heard.abruptEnd.level} dBFS until the very end: no pause and no fade in the last tenth of a second.`,
     fix: { label: 'Fade out over 0.4 s', creative: true, operations: [{ op: 'set_options', options: { fadeOut: 0.4 } }] } });
   return issues;
 }

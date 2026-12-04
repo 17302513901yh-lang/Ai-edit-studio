@@ -1,7 +1,7 @@
 # AI Edit Studio — agent quickstart (English)
 
 AI Edit Studio is a **local-first video editor** (Windows beta; Node 20+ and FFmpeg). One engine,
-four doors for agents, all exposing the **same 67 tools with the same JSON schemas**:
+four doors for agents, all exposing the **same 68 tools with the same JSON schemas**:
 
 | Door | How | Best for |
 | --- | --- | --- |
@@ -123,6 +123,23 @@ Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your n
   transcripts), `captionCase` (`upper`), `voiceEnhance` (`off`/`light`/`strong`), `loudnessTarget` (−24…−9 LUFS, default
   −14, or `"off"`), `overlays`.
 
+## Watch and fix (`studio_watch`)
+
+`studio_check` says whether the file is sound. `studio_watch` looks and listens: where each text and caption lands in
+the finished render, the contrast of the picture behind it, the interface zones of TikTok, Reels, Shorts and Stories,
+text over captions, dead air, a chopped-off ending, cuts inside a word and an ending mid-sentence (with a transcript).
+Every issue has a `time` and, where one exists, `fix.operations` with `auto:"safe"|"creative"`.
+
+```text
+studio_watch {projectId, platform:"tiktok"}                          → the report (read only)
+studio_watch {projectId, action:"fix", revision, platform:"tiktok"}  → the loop as a job: watch → fix → render → watch
+studio_wait  {projectId}
+studio_watch {projectId, action:"report", image:true}               → passes, fixed, remaining, before/after sheet, undo
+```
+
+Safe fixes are applied without asking; creative ones (delete or move a shot, a fade) only with `apply:"all"`. One
+revision per pass, a pass that lowers the score is taken back, `dryRun:true` shows the plan. Guide: [docs/WATCH.md](docs/WATCH.md).
+
 ## Fastest path (Director mode)
 
 ```text
@@ -130,6 +147,7 @@ studio_create {name, inputs:[...]}                    → projectId
 studio_auto_edit {projectId, platform:"tiktok", hookText:"WAIT FOR IT", cta:"Follow for part 2", render:true}
 studio_wait {projectId, until:"idle"}                   → repeat until idle (no polling loops)
 studio_check {projectId, platform:"tiktok"}             → pass, grade and a fix per issue
+studio_watch {projectId, action:"fix", revision, platform:"tiktok"} → watches the render and repairs what it finds (then studio_wait)
 studio_storyboard {projectId, exportId}                → look at the real render
 studio_publish_pack {projectId, title:"…"}             → thumbnails, covers, SRT/VTT, chapters, post drafts
 ```

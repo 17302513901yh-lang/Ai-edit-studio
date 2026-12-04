@@ -11,7 +11,7 @@
 ## One studio. Your final cut.
 
 A **local-first video editor** for creators, game developers and their agents. One engine with a
-pro timeline for people and the same 67 tools for agents (MCP, HTTP/OpenAPI, CLI). Your footage never
+pro timeline for people and the same 68 tools for agents (MCP, HTTP/OpenAPI, CLI). Your footage never
 leaves your machine; originals are only read.
 
 *Formerly Game Trailer Studio. Existing projects, storage paths, `GAME_TRAILER_STUDIO_*` settings and the
@@ -34,6 +34,11 @@ leaves your machine; originals are only read.
 - **Ship gate** (`studio_check`) — one check before you deliver: the edit review, the measured render and the rules
   of a platform (TikTok, Reels, Shorts, story, feed, YouTube, X, LinkedIn, WhatsApp, podcast: length, aspect, file
   size, loudness) give `pass`, a grade from AAA to C and a fix per issue.
+- **Watch and fix** (`studio_watch`) — the director's review of the finished render, and a loop that repairs it.
+  It measures where every text and caption really lands, whether the picture behind it leaves it readable, whether
+  TikTok, Reels or Shorts cover it with their buttons, dead air, a chopped-off ending and, with a transcript, cuts
+  inside a word and an ending in the middle of a sentence. `action:"fix"` applies the fixes, renders again and watches
+  again until nothing fixable is left, then gives a before/after sheet. See [docs/WATCH.md](docs/WATCH.md).
 - **Before and after the render** — `studio_estimate` predicts render time, file size and disk need per format;
   `studio_convert` makes a GIF, animated WebP, MP3, M4A, WAV or poster image from a render.
 - **Finished video back into shots** (`studio_scenes`) — cut a pre-cut video at its measured scene changes.
@@ -156,7 +161,7 @@ leaves your machine; originals are only read.
 One call from footage to renders: `studio_auto_edit`. Text-based editing: `studio_transcribe`, `studio_transcript`,
 `studio_text_edit`. Plus `studio_reframe`, `studio_publish_pack`, `studio_brand`. Atomic `studio_edit` batches on stable clip ids (with `dryRun`), `studio_timeline` + `studio_storyboard`
 to see the edit, `studio_review` with machine-applicable fixes, beats, highlights, styles, caption
-import, history/diff/restore, duplicate and render. Before delivery: `studio_check` (ship at `pass:true`).
+import, history/diff/restore, duplicate and render. Before delivery: `studio_check` (ship at `pass:true`), or `studio_watch {action:"fix"}` to have the render watched and repaired first.
 Every agent change is a revision with the agent's name.
 
 ## Install and start (Windows beta)

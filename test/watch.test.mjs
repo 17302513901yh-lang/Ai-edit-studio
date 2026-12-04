@@ -177,6 +177,19 @@ test('the tool: schema, profile, timeouts and the compact project', async () => 
   const out = await callAgentTool('studio_watch', { projectId: id, platform: 'reels' }, api);
   assert.deepEqual(calls[1], [`/studio/projects/${id}/watch`, { method: 'POST', body: { platform: 'reels' } }]); assert.equal(out.watch.pass, true);
   await assert.rejects(() => callAgentTool('studio_watch', { projectId: id }, async () => ({ service: 'AI Edit Studio', version: '0.12.4' })), e => e.code === 'RESTART_REQUIRED');
+  // the CLI: --wait follows the loop to its end and prints the report, never the image bytes
+  const { runStudioCommand } = await import('../src/agent-tools.mjs');
+  let polls = 0;
+  const loopApi = async (route, init) => {
+    if (route === '/health') return { service: 'AI Edit Studio', version: '0.13.0' };
+    if (init?.body?.action === 'fix') return { ok: true, watch: { started: true, project: { id, status: 'rendering', sources: [] } } };
+    if (init?.body?.action === 'report') return { ok: true, watch: { status: 'done', summary: '2 fix(es)', imageBase64: 'AAAA' } };
+    return { project: { id, status: ++polls < 2 ? 'rendering' : 'ready', sources: [], options: {}, exports: [] } };
+  };
+  const waited = await runStudioCommand('watch', { 'project-id': id, action: 'fix', revision: '3', wait: true }, loopApi);
+  assert.equal(waited.watch.status, 'done'); assert.equal(waited.watch.imageBase64, undefined); assert.equal(polls, 2);
+  const failing = async (route, init) => (route === '/health' ? { service: 'AI Edit Studio', version: '0.13.0' } : init?.body?.action === 'fix' ? { watch: { started: true, project: { id, status: 'rendering', sources: [] } } } : { project: { id, status: 'failed', errorCode: 'RENDER_FAILED', message: 'boom', sources: [] } });
+  await assert.rejects(() => runStudioCommand('watch', { 'project-id': id, action: 'fix', revision: '3', wait: true }, failing), e => e.code === 'RENDER_FAILED');
   assert.ok(apiTimeoutMs(`/api/studio/projects/${id}/watch`) > 35_000, 'measuring a render may take longer than the default 35 s');
   const compact = compactProject({ id, name: 'x', revision: 4, sources: [], options: {}, exports: [], watch: { status: 'done', platform: 'tiktok', format: 'vertical', summary: '2 fix(es)', before: { score: 60 }, after: { score: 90 }, revisionBefore: 2, revisionAfter: 4, remaining: Array(50).fill({}), passes: [], proof: { file: 'p.jpg' } } });
   assert.deepEqual(Object.keys(compact.watch), ['status', 'platform', 'format', 'summary', 'before', 'after', 'revisionBefore', 'revisionAfter', 'proof', 'more']);

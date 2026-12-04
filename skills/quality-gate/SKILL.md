@@ -28,6 +28,11 @@ empty opening, an ending that fades into nothing.
 
 ## 3. Measure
 
+You cannot watch the render, so let the studio do it: `studio_watch {projectId, platform}` measures where every text
+and caption lands, the contrast behind it, the app's interface zones, dead air and (with a transcript) cuts inside a
+word or sentence. `studio_watch {projectId, action:"fix", revision, platform}` applies the safe fixes, renders and
+watches again; then `studio_wait` and `studio_watch {action:"report", image:true}` for the before/after sheet.
+
 `studio_check {projectId, platform}` gives review, QC and platform rules in one answer: ship at `pass:true`, and apply
 each issue's `fix`. For one export in detail: `studio_qc {projectId, exportId}` → must have `passed:true`. Targets:
 
