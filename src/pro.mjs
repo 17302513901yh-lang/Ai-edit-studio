@@ -88,12 +88,48 @@ export const CENSOR_LISTS = Object.freeze({
 export function maskWord(text) {
   return String(text).replace(/[\p{L}\p{N}][\p{L}\p{N}']*/u, m => { const chars = [...m]; return chars[0] + '*'.repeat(Math.max(1, chars.length - 1)); });
 }
-/** Mask every word of `text` whose bare form is in `set` (a Set of bare words). */
+const MASK_TOKEN_RE = /[\p{L}\p{N}][\p{L}\p{M}\p{N}']*/gu;
+const MASK_CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+/** One masked entry: a word, or a phrase as bare words joined by one space. */
+const maskKey = w => String(w ?? '').split(/\s+/).map(bare).filter(Boolean).join(' ');
+/** Star text[a, b): the first character stays, the rest becomes '*' (the length in UTF-16 units is kept). */
+function starSpan(text, a, b) {
+  const chars = [...text.slice(a, b)];
+  const out = chars.length === 1 ? '*'.repeat(chars[0].length) : chars[0] + chars.slice(1).map(c => '*'.repeat(c.length)).join('');
+  return text.slice(0, a) + out + text.slice(b);
+}
+/**
+ * Mask the censored words and phrases of `text` (`set` from censorSet). A phrase is starred only where all its words
+ * follow each other, so censoring "John Smith" leaves a lone "John" alone. Words are letters and digits, so
+ * "damn-it" holds "damn"; Chinese, Japanese and Korean entries are found inside the text (no spaces between words).
+ */
 export function maskText(text, set) {
   if (!set?.size) return text;
-  return String(text).split(/(\s+)/).map(part => (set.has(bare(part)) ? maskWord(part) : part)).join('');
+  let out = String(text);
+  for (const entry of set) {
+    if (!MASK_CJK_RE.test(entry)) continue;
+    const needle = entry.replace(/\s+/g, '');
+    for (let at = out.indexOf(needle); at >= 0; at = out.indexOf(needle, at + needle.length)) out = starSpan(out, at, at + needle.length);
+  }
+  const tokens = [...out.matchAll(MASK_TOKEN_RE)].map(m => ({ a: m.index, b: m.index + m[0].length, key: bare(m[0]) }));
+  const longest = Math.max(1, ...[...set].map(e => e.split(' ').length));
+  for (let i = 0; i < tokens.length; i++) {
+    for (let n = Math.min(longest, tokens.length - i); n >= 1; n--) {
+      if (!set.has(tokens.slice(i, i + n).map(t => t.key).join(' '))) continue;
+      for (const t of tokens.slice(i, i + n)) out = starSpan(out, t.a, t.b);
+      i += n - 1; break;
+    }
+  }
+  return out;
 }
-export const censorSet = words => new Set((words ?? []).map(bare).filter(Boolean));
+/** Mask a caption that is a list of timed words: phrases may run across words. Returns the words with masked text. */
+export function maskWordList(words, set) {
+  if (!set?.size || !Array.isArray(words)) return words;
+  const texts = words.map(w => String(w?.text ?? '')), joined = maskText(texts.join(' '), set);
+  let at = 0;
+  return words.map((w, i) => { const text = joined.slice(at, at + texts[i].length); at += texts[i].length + 1; return { ...w, text }; });
+}
+export const censorSet = words => new Set((words ?? []).map(maskKey).filter(Boolean));
 
 /** Words of a transcript that match the list → source-timed ranges (padded a little so no consonant survives). */
 export function findCensorRanges(words, set, { pad = 0.04, sourceIndex = 0, mode = 'bleep' } = {}) {
@@ -120,21 +156,26 @@ export function normalizeBleeps(rows = []) {
 }
 export function normalizeMaskWords(rows = []) {
   if (!Array.isArray(rows) || rows.length > 200) throw new Error('At most 200 masked words.');
-  return [...new Set(rows.map(w => bare(w)).filter(Boolean))].map(w => w.slice(0, 40));
+  return [...new Set(rows.map(maskKey).filter(Boolean))].map(w => w.slice(0, 80));
 }
 
-/** Source-timed ranges → the timeline ranges where they are heard in this edit (speed and cuts followed). */
-export function timelineRanges(ranges, clips) {
+/**
+ * Source-timed ranges → the timeline ranges where they are heard in this edit (speed and cuts followed).
+ * Pass `windows` (render.mjs audioWindows) to follow the SOUND of each shot: a J- or L-cut plays source audio
+ * from before or after the shot's picture, and a word heard there must be found there too.
+ */
+export function timelineRanges(ranges, clips, windows = null) {
   const out = [];
-  for (const row of layout(clips)) {
-    const speed = row.speed || 1;
+  layout(clips).forEach((row, i) => {
+    const speed = row.speed || 1, w = windows?.[i];
+    const from = w ? w.aStart : row.start, to = w ? w.aEnd : row.end, at = row.timelineStart + (w ? w.shiftIn : 0);
     for (const r of ranges) {
       if (r.sourceIndex !== row.sourceIndex) continue;
-      const a = Math.max(row.start, r.start), b = Math.min(row.end, r.end);
+      const a = Math.max(from, r.start), b = Math.min(to, r.end);
       if (b - a < 0.02) continue;
-      out.push({ ...r, start: r3(row.timelineStart + (a - row.start) / speed), end: r3(row.timelineStart + (b - row.start) / speed) });
+      out.push({ ...r, start: r3(at + (a - from) / speed), end: r3(at + (b - from) / speed) });
     }
-  }
+  });
   return out.sort((a, b) => a.start - b.start);
 }
 
@@ -156,6 +197,67 @@ export function normalizeRegions(rows = []) {
     if (!/^#[0-9a-f]{6}$/.test(color)) throw new Error(`Region ${i + 1}: color must be #rrggbb.`);
     return { x, y, w: Math.min(w, r3(1 - x)), h: Math.min(h, r3(1 - y)), start, end, mode, strength: g?.strength === undefined ? 0.7 : f(g.strength, 'strength'), color, label: String(g?.label ?? '').replace(/[\r\n\t]+/g, ' ').slice(0, 60) };
   });
+}
+
+/** Width/height of a source picture (16:9 when it is unknown). */
+export function sourceAspect(source) {
+  const w = Number(source?.video?.width), h = Number(source?.video?.height);
+  return w > 0 && h > 0 ? w / h : 16 / 9;
+}
+
+/**
+ * Where a source picture of aspect `srcAspect` lands in a frame of aspect `outAspect`, as an affine map of
+ * fractions: X = kx·u + bx, Y = ky·v + by (u, v = fractions of the source; X, Y = fractions of the frame).
+ * `cover` = scaled to cover the frame (times `zoom`) and cropped at the focus point; otherwise fitted and centred.
+ */
+export function framingMap(srcAspect, outAspect, { cover = false, zoom = 1, focusX = 0.5, focusY = 0.5 } = {}) {
+  const a = srcAspect > 0 ? srcAspect : 16 / 9, A = outAspect > 0 ? outAspect : 16 / 9;
+  const s = cover ? Math.max(A / a, 1) * zoom : Math.min(A / a, 1);
+  const sw = a * s, sh = s;
+  const x0 = cover ? (sw - A) * focusX : (sw - A) / 2, y0 = cover ? (sh - 1) * focusY : (sh - 1) / 2;
+  return { kx: sw / A, bx: -x0 / A, ky: sh, by: -y0 };
+}
+
+/**
+ * Regions are drawn on the widescreen (16:9) frame, the frame of the editor's monitor. This maps one region from
+ * that frame to another framing of the same source: every map in `refMaps` (source → 16:9 frame) and `outMaps`
+ * (source → output frame) is tried, and the result covers all of them. Returns {x, y, w, h} in output fractions,
+ * or null when the region is not in the picture of this output.
+ */
+export function mapRegionRect(g, refMaps, outMaps) {
+  const clamp = v => Math.max(0, Math.min(1, v));
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const ref of refMaps) {
+    const u0 = clamp((g.x - ref.bx) / ref.kx), u1 = clamp((g.x + g.w - ref.bx) / ref.kx);
+    const v0 = clamp((g.y - ref.by) / ref.ky), v1 = clamp((g.y + g.h - ref.by) / ref.ky);
+    if (u1 - u0 < 1e-4 || v1 - v0 < 1e-4) continue;
+    for (const out of outMaps) {
+      const X0 = clamp(out.kx * u0 + out.bx), X1 = clamp(out.kx * u1 + out.bx), Y0 = clamp(out.ky * v0 + out.by), Y1 = clamp(out.ky * v1 + out.by);
+      if (X1 - X0 < 1e-3 || Y1 - Y0 < 1e-3) continue;
+      x0 = Math.min(x0, X0); y0 = Math.min(y0, Y0); x1 = Math.max(x1, X1); y1 = Math.max(y1, Y1);
+    }
+  }
+  return x1 > x0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+
+/**
+ * The regions of the programme, per shot, in the coordinates of one output: a vertical or square render fits the
+ * picture differently than the widescreen frame the regions were drawn on, so each region is mapped through the
+ * framing of every shot it overlaps (and limited to that shot's time). `framing(clip)` returns
+ * {ref: [maps], out: [maps]}; `windows` are the shots' timeline [start, end].
+ */
+export function regionsForFrame(regions, clips, windows, framing) {
+  const out = [];
+  clips.forEach((clip, i) => {
+    const [ws, we] = windows[i], maps = framing(clip);
+    for (const g of regions) {
+      const start = Math.max(ws, g.start ?? 0), end = Math.min(we, g.end ?? Infinity);
+      if (!(end - start > 0.01)) continue;
+      const rect = mapRegionRect(g, maps.ref, maps.out);
+      if (rect) out.push({ ...g, ...rect, start, end });
+    }
+  });
+  return out;
 }
 
 /**
