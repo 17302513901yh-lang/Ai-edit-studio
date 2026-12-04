@@ -116,7 +116,7 @@ test('overlays: split screen takes half the frame, a key removes the green scree
 });
 
 test('monitor green screen: the key colour and its shades become transparent, other colours stay', async () => {
-  const { keyPixels } = await import('../public/player.js');
+  const { keyPixels } = await import('../public/chroma.js');
   const px = new Uint8ClampedArray([0, 255, 0, 255, 20, 200, 30, 255, 200, 40, 40, 255, 255, 255, 255, 255, 0, 0, 255, 255]);
   assert.equal(keyPixels(px, '#00ff00', 0.3, 0.08), 2);
   const alpha = [...px].filter((_, i) => i % 4 === 3);
