@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { spawn } from 'node:child_process';
+import http from 'node:http';
 import { agentTools, runStudioCommand, studioHelp } from './src/agent-tools.mjs';
 import { isMainModule } from './src/main-module.mjs';
 import { inspectFfmpeg } from './src/ffmpeg.mjs';
@@ -17,6 +18,17 @@ export function validatePort(value) {
   return port;
 }
 const API_TIMEOUT_MS = 35_000;
+/**
+ * Routes that measure or wait may take minutes: a long-poll lasts as long as the caller asked (plus a margin),
+ * and tools that decode media (QC, sync, music, colour match, …) get the 15 minutes the server allows them.
+ * One short timeout for everything made studio_wait and every longer tool fail with API_TIMEOUT after 35 s.
+ */
+const LONG_ROUTE = /\/(qc|check|watch|sync|multicam|music|publish|stabilize|color-match|music-fit|audio-repair|convert|compare|transcript|find-clips|reframe|freeze|storyboard|lut|proxies|search)$|\/api\/agent\/|\/story\/apply$|\/recipes\/run$/;
+export function apiTimeoutMs(pathname, body) {
+  const route = String(pathname).split('?')[0];
+  if (/\/wait$/.test(route)) return (Math.max(1, Math.min(280, Number(body?.timeoutSeconds) || 120)) + 20) * 1000;
+  return LONG_ROUTE.test(route) ? 15 * 60_000 : API_TIMEOUT_MS;
+}
 const TERMINAL_JOB_STATUSES = new Set(['complete', 'failed', 'cancelled', 'canceled']);
 
 function serverPort() {
@@ -86,12 +98,34 @@ function boolFlag(value, fallback = false) {
   return !['0', 'false', 'nee', 'no', 'off'].includes(String(value).toLowerCase());
 }
 
-export async function api(pathname, { method = 'GET', body, start = true } = {}) {
+/**
+ * One request to the local API over node:http. Node's fetch gives up on a response whose headers take longer
+ * than 300 s (undici's headersTimeout), well before the 15 minutes the server allows a measuring tool, so the
+ * only limit here is `timeoutMs` (the AbortSignal).
+ */
+function localRequest(url, { method, headers, body, signal }) {
+  return new Promise((resolve, reject) => {
+    const request = http.request(url, { method, headers: body === undefined ? headers : { ...headers, 'Content-Length': Buffer.byteLength(body) }, signal }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode, json: async () => JSON.parse(text) });
+      });
+      response.on('error', reject);
+    });
+    request.setTimeout(0);
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
+export async function api(pathname, { method = 'GET', body, start = true, timeoutMs = apiTimeoutMs(pathname, body) } = {}) {
   if (start) await ensureDaemon();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(`${apiRoot()}${pathname}`, {
+    const response = await localRequest(`${apiRoot()}${pathname}`, {
       method,
       signal: controller.signal,
       headers: body === undefined ? { Accept: 'application/json' } : {
@@ -111,8 +145,8 @@ export async function api(pathname, { method = 'GET', body, start = true } = {})
     }
     return payload;
   } catch (error) {
-    if (error?.name === 'AbortError') {
-      throw new StudioError('API_TIMEOUT', `The local Studio API did not respond within ${API_TIMEOUT_MS / 1000} seconds.`, { cause: error });
+    if (error?.name === 'AbortError' || error?.cause?.code === 'UND_ERR_HEADERS_TIMEOUT') {
+      throw new StudioError('API_TIMEOUT', `The local Studio API did not respond within ${Math.round(timeoutMs / 1000)} seconds. The work may still be running: check with studio_get or studio_wait.`, { cause: error });
     }
     throw error;
   } finally {

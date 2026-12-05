@@ -26,7 +26,9 @@ function parseResolution(value, preview) {
 }
 
 export function filterPath(value) {
-  return path.resolve(value).replaceAll('\\', '/').replace(':', '\\:').replaceAll("'", "\\'");
+  // Inside a quoted option value an apostrophe must close the quote, be escaped at both parsing levels
+  // (option and filtergraph) and reopen it: a data folder such as C:/Users/O'Brien used to break every render with text.
+  return path.resolve(value).replaceAll('\\', '/').replaceAll(':', '\\:').replaceAll("'", "'\\\\\\''");
 }
 
 function outputPartialPath(output) {
@@ -56,8 +58,23 @@ function encoderArguments(capabilities, preview, maxBytes, duration) {
 }
 
 import { filterColors } from './render-colors.mjs';
+import { regionFilter, regionsForFrame, framingMap, timelineRanges, maskText, maskWordList, censorSet, normalizeRegions, normalizeBleeps } from './pro.mjs';
 export { filterColors };
 import { buildAss, fontFamily } from './captions-ass.mjs';
+
+/** Characters per line of burned-in text; studio_watch draws the same lines to measure where they land. */
+export const captionWrapMax = (style, vertical) => (style === 'bold' ? (vertical ? 16 : 30) : vertical ? 24 : 44);
+export const textWrapMax = (style, vertical) => ({ big: vertical ? 12 : 18, title: vertical ? 18 : 30, lower: vertical ? 22 : 40, note: vertical ? 22 : 40, callout: vertical ? 16 : 28 }[style] ?? 30);
+/** Greedy word wrap at `max` characters; a longer word is broken. */
+export function wrapLines(text, max) {
+  const lines = []; let line = '';
+  for (const word of String(text).split(' ').flatMap(w => w.match(new RegExp(`.{1,${max}}`, 'gu')) || [])) {
+    if (line && (line + ' ' + word).length > max) { lines.push(line); line = ''; }
+    line += (line ? ' ' : '') + word;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
 
 /** Numeric-only drawtext styling for burned-in captions; no user text enters this string. */
 export function captionDrawStyle(style = 'box', position = 'low', width = 1920, vertical = false, colors = {}) {
@@ -135,7 +152,7 @@ export function buildFilter(plan, {
   voiceEnhance = 'off', loudnessTarget = null, overlays = [], overlayInputs = [], overlayAudioInputs = [],
   stage = 'full', programAudioInput = 1,
   lutFile = null, lutStrength = 1, progressBar = 'off', timeOffset = 0, programDuration = null, sfxInputIndex = null, audioRepair = null, legacyTemperature = false,
-  masterLimiter = true,
+  masterLimiter = true, regions = [], bleeps = [], waveform = 'off',
   videoInputs = plan.clips.map((_, i) => i), audioInputs = plan.clips.map((_, i) => i),
 }) {
   const lines = [];
@@ -248,6 +265,7 @@ export function buildFilter(plan, {
   lines.push(`[${current.a}]anull[acat]`);
   }
   const fadeIn = Math.min(finish.fadeIn, plan.actualDuration / 2);
+  let audioSource = 'acat', picture = 'vbar';
   const fadeOut = Math.min(finish.fadeOut, plan.actualDuration / 2);
   const fadeOutStart = Math.max(0, plan.actualDuration - fadeOut).toFixed(3);
   if (stage !== 'audio') {
@@ -259,13 +277,31 @@ export function buildFilter(plan, {
     const fade = Math.min(o.fade ?? 0, d / 3);
     let chain = `[${overlayInputs[k]}:v:0]setpts=PTS-STARTPTS,trim=duration=${d.toFixed(3)},fps=${fps},`;
     let x = '0', y = '0';
+    const enable = `enable='between(t,${o.at.toFixed(3)},${(o.at + d).toFixed(3)})'`;
     if (o.mode === 'full') chain += `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${width}:${height},setsar=1,`;
-    else {
+    else if (o.mode === 'split') {
+      // Split screen: the layer fills one half; the centre of the programme moves into the other half for as long as the layer runs.
+      const horizontal = o.position === 'left' || o.position === 'right';
+      const hw = horizontal ? Math.round(width / 4) * 2 : width, hh = horizontal ? height : Math.round(height / 4) * 2;
+      chain += `scale=${hw}:${hh}:force_original_aspect_ratio=increase:flags=lanczos,crop=${hw}:${hh},setsar=1,`;
+      x = o.position === 'right' ? String(width - hw) : '0'; y = o.position === 'bottom' ? String(height - hh) : '0';
+      lines.push(`[${base}]split=2[sp${k}a][sp${k}b]`);
+      lines.push(`[sp${k}b]crop=${horizontal ? width - hw : width}:${horizontal ? height : height - hh}:${horizontal ? '(iw-ow)/2' : '0'}:${horizontal ? '0' : '(ih-oh)/2'}[sp${k}c]`);
+      lines.push(`[sp${k}a][sp${k}c]overlay=x=${o.position === 'left' ? hw : 0}:y=${o.position === 'top' ? hh : 0}:eof_action=pass:${enable}[sp${k}]`);
+      base = `sp${k}`;
+    } else {
       const w = Math.round(Math.min(0.9, (o.size ?? 0.32) * (height > width ? 1.6 : 1)) * width / 2) * 2, b = Math.max(2, Math.round(width / 320)), m = Math.round(Math.min(width, height) * 0.04);
-      chain += `scale=${w}:-2:flags=lanczos,pad=iw+${b * 2}:ih+${b * 2}:${b}:${b}:color=white@0.9,setsar=1,`;
+      // A keyed layer (green screen) is a cut-out: no white frame around it.
+      chain += o.key ? `scale=${w}:-2:flags=lanczos,setsar=1,` : `scale=${w}:-2:flags=lanczos,pad=iw+${b * 2}:ih+${b * 2}:${b}:${b}:color=white@0.9,setsar=1,`;
       const [py, px] = o.position === 'center' ? ['center', 'center'] : o.position.split('-');
       x = px === 'left' ? String(m) : px === 'right' ? `W-w-${m}` : '(W-w)/2';
       y = py === 'top' ? String(m) : py === 'bottom' ? `H-h-${m}` : '(H-h)/2';
+    }
+    if (o.key) {
+      // Chroma key: the key colour becomes transparent; green/blue spill on edges is pulled back.
+      const [r, g, bl] = [1, 3, 5].map(i => parseInt(o.key.slice(i, i + 2), 16));
+      const spill = g > r && g > bl ? ',despill=type=green' : bl > r && bl > g ? ',despill=type=blue' : '';
+      chain += `chromakey=color=0x${o.key.slice(1)}:similarity=${(o.keySimilarity ?? 0.3).toFixed(3)}:blend=${(o.keyBlend ?? 0.08).toFixed(3)}${spill},`;
     }
     chain += `format=yuva420p${fade > 0 ? `,fade=t=in:st=0:d=${fade.toFixed(3)}:alpha=1,fade=t=out:st=${(d - fade).toFixed(3)}:d=${fade.toFixed(3)}:alpha=1` : ''},setpts=PTS-STARTPTS+${o.at.toFixed(3)}/TB[ov${k}]`;
     lines.push(chain);
@@ -288,6 +324,22 @@ export function buildFilter(plan, {
       lines.push(`[lutC][lutA]blend=all_mode=normal:all_opacity=${s.toFixed(3)}[lutD]`);
       videoChain = '[lutD]null';
     }
+  }
+  if (regions.length) {
+    // Redaction (blur / pixelate / box): on the graded picture, under every text and caption.
+    // Regions are drawn on the widescreen frame; each shot maps them through its own framing in this output, so a
+    // vertical, square or ultrawide render hides the same picture content as the widescreen one.
+    const offset = Number(timeOffset) || 0, aspect = width / height;
+    const states = t => t.framing === 'fill'
+      ? [{ cover: true, zoom: t.zoom, focusX: t.focusX, focusY: t.focusY }, { cover: true, zoom: t.zoomEnd, focusX: t.focusXEnd, focusY: t.focusYEnd }]
+      : [{ cover: false }];
+    const mapped = regionsForFrame(regions, plan.clips, plan.clips.map((c, i) => [offset + starts[i], offset + starts[i] + c.duration]), clip => {
+      const t = normalizeTransform(clip), a = Number(clip.sourceAspect) || 16 / 9;
+      const outStates = t.framing === 'fill' ? states(t) : [{ cover: Boolean(fill) && !vertical }];
+      return { ref: states(t).map(s => framingMap(a, 16 / 9, s)), out: outStates.map(s => framingMap(a, aspect, s)) };
+    });
+    const covered = regionFilter(mapped, { input: 'rgin', width, height, offset, duration: plan.actualDuration });
+    if (covered.lines.length) { lines.push(`${videoChain}[rgin]`); lines.push(...covered.lines); videoChain = `[${covered.output}]null`; }
   }
   if (title && drawtext) {
     const font = fontFile ? `fontfile='${filterPath(fontFile)}':` : '';
@@ -314,15 +366,24 @@ export function buildFilter(plan, {
     lines.push(`[${logoInputIndex}:v]scale=${Math.round(Math.min(width, height) * (vertical ? scale * 1.6 : scale * 16 / 9) / 2) * 2}:-2:force_original_aspect_ratio=decrease,format=rgba${opacity < 1 ? `,colorchannelmixer=aa=${opacity.toFixed(3)}` : ''}[logo]`);
     lines.push(`[branded][logo]overlay=x=${lx === 'right' ? 'W-w-W*0.04' : 'W*0.04'}:y=${ly === 'bottom' ? 'H-h-H*0.05' : 'H*0.04'}:shortest=1[vbar]`);
   } else lines.push(`${videoChain}[vbar]`);
+  if (['bottom', 'center', 'top'].includes(waveform)) {
+    // Audiogram: the programme sound of the shots drawn as a live waveform (podcasts, voice notes, music clips).
+    const ww = Math.round(width * 0.84 / 2) * 2, wh = Math.round(height * (vertical ? 0.1 : 0.16) / 2) * 2;
+    const wy = waveform === 'top' ? Math.round(height * 0.1) : waveform === 'center' ? Math.round((height - wh) / 2) : Math.round(height * (vertical ? 0.66 : 0.72));
+    lines.push('[acat]asplit=2[acatm][wavsrc]'); audioSource = 'acatm';
+    lines.push(`[wavsrc]aformat=channel_layouts=mono,showwaves=s=${ww}x${wh}:mode=cline:rate=${fps}:colors=${filterColors(colors).accent}:scale=sqrt:draw=full,format=rgba,colorchannelmixer=aa=0.92[wav]`);
+    lines.push(`[vbar][wav]overlay=x=(W-w)/2:y=${wy}:eof_action=pass:format=auto[vwav]`);
+    lines.push('[vwav]format=yuv420p[vbar2]'); picture = 'vbar2';
+  }
   if (progressBar === 'top' || progressBar === 'bottom') {
     // Progress bar in programme time (segments pass their offset and the programme length).
     const T = Math.max(0.1, programDuration ?? plan.actualDuration), h = Math.max(4, Math.round(Math.min(width, height) / 120 / 2) * 2);
     lines.push(`color=c=${filterColors(colors).accent}:s=${width}x${h}:r=${fps},format=yuva420p,colorchannelmixer=aa=0.92[pbar]`);
-    lines.push(`[vbar][pbar]overlay=x='-w+w*min(1,(t+${Number(timeOffset).toFixed(3)})/${T.toFixed(3)})':y=${progressBar === 'top' ? 0 : 'H-h'}:shortest=1,format=yuv420p[vout]`);
-  } else lines.push('[vbar]null[vout]');
+    lines.push(`[${picture}][pbar]overlay=x='-w+w*min(1,(t+${Number(timeOffset).toFixed(3)})/${T.toFixed(3)})':y=${progressBar === 'top' ? 0 : 'H-h'}:shortest=1,format=yuv420p[vout]`);
+  } else lines.push(`[${picture}]null[vout]`);
   }
   if (stage === 'segment') {
-    lines.push('[acat]anull[aout]');
+    lines.push(`[${audioSource}]anull[aout]`);
     return `${lines.join(';\n')};\n`;
   }
   let clipVolumes = '';
@@ -334,7 +395,17 @@ export function buildFilter(plan, {
   const channel = { stereo: '', left: 'pan=stereo|c0=c0|c1=c0,', right: 'pan=stereo|c0=c1|c1=c1,', mono: 'pan=stereo|c0=0.5*c0+0.5*c1|c1=0.5*c0+0.5*c1,' }[finish.sourceChannel];
   // loudnorm/aresample can emit an initial NOPTS frame. Rebuild timestamps from
   // sample count, not STARTPTS, before timed volume, delay and cross-track mixing.
-  lines.push(`[acat]${channel}${audioRepairChain(audioRepair)}${finish.reduceRumble && voiceEnhance === 'off' ? 'highpass=f=80,' : ''}${VOICE[voiceEnhance] ?? ''}loudnorm=I=-18:TP=-2:LRA=10,aresample=48000,asetpts=N/SR/TB,${clipVolumes}volume=${gameGain},acompressor=threshold=0.35:ratio=2:attack=10:release=100[game]`);
+  // loudnorm also flushes its last ~3 s as ONE frame, and a timed volume is decided once per frame: without
+  // asetnsamples the gain (or mute) of a shot in the last seconds of the edit was silently ignored.
+  // Censored words: the programme sound is muted over each range; "bleep" ranges also get a 1 kHz tone.
+  const censored = bleeps.filter(b => b.end > b.start && b.start < plan.actualDuration);
+  const tones = gameGain > 0 ? censored.filter(b => b.mode !== 'mute') : [];
+  for (const b of censored) clipVolumes += `volume=0:enable='between(t,${b.start.toFixed(3)},${b.end.toFixed(3)})',`;
+  lines.push(`[${audioSource}]${channel}${audioRepairChain(audioRepair)}${finish.reduceRumble && voiceEnhance === 'off' ? 'highpass=f=80,' : ''}${VOICE[voiceEnhance] ?? ''}loudnorm=I=-18:TP=-2:LRA=10,aresample=48000,asetpts=N/SR/TB,asetnsamples=n=1024:p=0,${clipVolumes}volume=${gameGain},acompressor=threshold=0.35:ratio=2:attack=10:release=100[${tones.length ? 'gamepre' : 'game'}]`);
+  if (tones.length) {
+    lines.push(`sine=frequency=1000:sample_rate=48000,aformat=sample_rates=48000:channel_layouts=stereo,volume='${(0.9 * Math.min(1, gameGain)).toFixed(3)}*min(1,${tones.map(b => `between(t,${b.start.toFixed(3)},${b.end.toFixed(3)})`).join('+')})':eval=frame,atrim=duration=${plan.actualDuration.toFixed(3)},asetpts=N/SR/TB[bleeptone]`);
+    lines.push('[gamepre][bleeptone]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[game]');
+  }
   const overlaySound = overlays.map((o, k) => ({ o, k })).filter(({ o, k }) => o.gain > 0 && overlayAudioInputs[k] != null);
   if (overlaySound.length) {
     lines.push('[game]anull[gamebed]');
@@ -492,6 +563,7 @@ export async function renderTrailer(plan, {
   captionAnimation = 'none', captionCase = 'normal', voiceEnhance = 'off', loudnessTarget = null, overlayClips = [],
   segmented = 'auto', cacheDir = null, segmentOptions = {},
   lut = '', lutStrength = 1, progressBar = 'off', sfx = [], audioRepair = null, sections = [], markers = [], chapters = 'auto',
+  regions = [], bleeps = [], maskWords = [], waveform = 'off',
   tools = findFfmpegTools(),
   onProgress,
 } = {}) {
@@ -505,7 +577,13 @@ export async function renderTrailer(plan, {
   if (![narrationStart, narrationTrimStart, narrationGain].every(Number.isFinite) || narrationStart < 0 || narrationTrimStart < 0 || narrationTrimStart > 7200 || narrationGain < 0 || narrationGain > 2
     || (narration && narrationStart >= plan.actualDuration)) throw new StudioError('INVALID_AUDIO', 'Invalid voice-over volume, source trim or start point on the timeline.');
   if (!Number.isFinite(captionOffset) || Math.abs(captionOffset) > 30) throw new StudioError('INVALID_CAPTIONS', 'Caption offset must be between -30 and 30 seconds.');
-  const mappedCaptions = mapCaptions(normalizeCaptions(captions), plan.clips, captionOffset);
+  // Censored words are starred in the burned-in captions too (the bleep covers the sound).
+  const masked = censorSet(maskWords);
+  const mappedCaptions = mapCaptions(normalizeCaptions(captions), plan.clips, captionOffset)
+    .map(c => (masked.size ? { ...c, text: maskText(c.text, masked), ...(c.words ? { words: maskWordList(c.words, masked) } : {}) } : c));
+  let cleanRegions, timelineBleeps;
+  try { cleanRegions = normalizeRegions(regions); } catch (e) { throw new StudioError('INVALID_REGION', e.message); }
+  try { timelineBleeps = timelineRanges(normalizeBleeps(bleeps), plan.clips, audioWindows(plan.clips)); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); }
   // Also guard callers of the standalone renderer, which may bypass Studio validation.
   for (const clip of plan.clips) {
     normalizeTransform(clip); normalizeTransition(clip);
@@ -567,14 +645,7 @@ export async function renderTrailer(plan, {
   const captionFiles = [];
   for (const [index, cue] of mappedCaptions.entries()) {
     const file = safeResolveWithin(tmpRoot, `caption-${index}.txt`);
-    const words = cue.text.split(' '), lines = []; let line = '';
-    const max = captionStyle === 'bold' ? (vertical ? 16 : 30) : vertical ? 24 : 44;
-    for (const word of words.flatMap(w => w.match(new RegExp(`.{1,${max}}`, 'gu')) || [])) {
-      if (line && (line + ' ' + word).length > max) { lines.push(line); line = ''; }
-      line += (line ? ' ' : '') + word;
-    }
-    if (line) lines.push(line);
-    await fs.writeFile(file, lines.join('\n'), 'utf8'); captionFiles.push({ ...cue, file });
+    await fs.writeFile(file, wrapLines(cue.text, captionWrapMax(captionStyle, vertical)).join('\n'), 'utf8'); captionFiles.push({ ...cue, file });
   }
   const textFiles = [];
   let normalizedTexts;
@@ -582,14 +653,7 @@ export async function renderTrailer(plan, {
   for (const [index, item] of normalizedTexts.entries()) {
     if (item.start >= plan.actualDuration - 0.05) continue;
     const file = safeResolveWithin(tmpRoot, `text-${index}.txt`);
-    const max = { big: vertical ? 12 : 18, title: vertical ? 18 : 30, lower: vertical ? 22 : 40, note: vertical ? 22 : 40, callout: vertical ? 16 : 28 }[item.style] ?? 30;
-    const lines = []; let line = '';
-    for (const word of item.text.split(' ').flatMap(w => w.match(new RegExp(`.{1,${max}}`, 'gu')) || [])) {
-      if (line && (line + ' ' + word).length > max) { lines.push(line); line = ''; }
-      line += (line ? ' ' : '') + word;
-    }
-    if (line) lines.push(line);
-    await fs.writeFile(file, lines.join('\n'), 'utf8');
+    await fs.writeFile(file, wrapLines(item.text, textWrapMax(item.style, vertical)).join('\n'), 'utf8');
     textFiles.push({ ...item, end: Math.min(item.end, plan.actualDuration), file });
   }
   // Animated (word-by-word) captions go through libass; static ones keep the drawtext path.
@@ -627,7 +691,7 @@ export async function renderTrailer(plan, {
   })();
   const filterOption = file => (ffmpegInfo.capabilities.fileOptions === false ? ['-filter_complex_script', file] : ['-/filter_complex', file]);
   const filterBase = { width, height, fps: outputFps, fontFile, drawtext: ffmpegInfo.capabilities.drawtext, labelFile, label, vertical, cinematic, fill, colors, logoPosition, logoScale, logoOpacity, fontsDir,
-    lutFile, lutStrength, progressBar, programDuration: total, legacyTemperature,
+    lutFile, lutStrength, progressBar, programDuration: total, legacyTemperature, regions: cleanRegions, waveform,
     captionStyle: ['box', 'bold', 'minimal'].includes(captionStyle) ? captionStyle : 'box', captionPosition: ['low', 'middle', 'high'].includes(captionPosition) ? captionPosition : 'low' };
   let videoInputs = [], audioInputs = [], segmentReport = null, segmentIntro = null, segmentOutro = null;
   if (segments) {
@@ -787,6 +851,7 @@ export async function renderTrailer(plan, {
     voiceEnhance: ['off', 'light', 'strong'].includes(voiceEnhance) ? voiceEnhance : 'off', loudnessTarget: Number.isFinite(Number(loudnessTarget)) && loudnessTarget !== null ? Math.max(-24, Math.min(-9, Number(loudnessTarget))) : null,
     overlays: overlayClips, overlayInputs, overlayAudioInputs, stage: segments ? 'audio' : 'full', programAudioInput: 1,
     lutFile, lutStrength, progressBar, programDuration: plan.actualDuration, legacyTemperature, sfxInputIndex, audioRepair,
+    regions: cleanRegions, waveform, bleeps: timelineBleeps,
     captionStyle: ['box', 'bold', 'minimal'].includes(captionStyle) ? captionStyle : 'box',
     captionPosition: ['low', 'middle', 'high'].includes(captionPosition) ? captionPosition : 'low',
   });
@@ -930,9 +995,11 @@ export async function renderTrailer(plan, {
 export async function renderStems(plan, {
   jobRoot, music = '', musicGain = 0.24, musicTrimStart = 0, narration = '', narrationStart = 0, narrationTrimStart = 0, narrationGain = 1,
   gameGain = 1, sfx = [], audioRepair = null, voiceEnhance = 'off', loudnessTarget = -14, overlayClips = [], tools = findFfmpegTools(), onProgress,
-  look, lookStrength, exposure, fadeIn = 0.2, fadeOut = 0.65, duckMusic = false, reduceRumble = false, sourceChannel = 'stereo',
+  look, lookStrength, exposure, fadeIn = 0.2, fadeOut = 0.65, duckMusic = false, reduceRumble = false, sourceChannel = 'stereo', bleeps = [],
 } = {}) {
   if (!plan?.clips?.length) throw new StudioError('EMPTY_PLAN', 'The edit contains no clips.');
+  let timelineBleeps;
+  try { timelineBleeps = timelineRanges(normalizeBleeps(bleeps), plan.clips, audioWindows(plan.clips)); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); }
   const root = safeResolveWithin(DATA_ROOT, path.relative(DATA_ROOT, path.resolve(jobRoot)));
   const tmpRoot = path.join(root, 'tmp'), outDir = path.join(root, 'stems');
   await fs.mkdir(tmpRoot, { recursive: true }); await fs.mkdir(outDir, { recursive: true });
@@ -975,7 +1042,7 @@ export async function renderStems(plan, {
     const graph = path.join(tmpRoot, `stem-${v.name}.txt`);
     await writeGraph(graph, buildFilter(plan, { width: 320, height: 180, fps: 30, stage: 'audio', programAudioInput: 0, finish,
       gameGain: v.game ? Math.max(0, Math.min(2, Number(gameGain))) : 0, musicGain: Math.max(0, Math.min(1, Number(musicGain))), musicInputIndex, narrationInputIndex, narrationStart, narrationGain, sfxInputIndex,
-      overlays: overlayClips, overlayInputs: overlayClips.map(() => null), overlayAudioInputs, audioRepair, voiceEnhance: ['off', 'light', 'strong'].includes(voiceEnhance) ? voiceEnhance : 'off',
+      overlays: overlayClips, overlayInputs: overlayClips.map(() => null), overlayAudioInputs, audioRepair, bleeps: v.game ? timelineBleeps : [], voiceEnhance: ['off', 'light', 'strong'].includes(voiceEnhance) ? voiceEnhance : 'off',
       loudnessTarget: v.master && Number.isFinite(Number(loudnessTarget)) && loudnessTarget !== null ? Math.max(-24, Math.min(-9, Number(loudnessTarget))) : null, masterLimiter: Boolean(v.master) }), 'utf8');
     const out = path.join(outDir, `${String(k + 1).padStart(2, '0')}-${v.name}.wav`);
     await runProcess(tools.ffmpeg, [...a, ...filterComplexFile(graph, tools.ffmpeg), '-map', '[aout]', '-c:a', 'pcm_s24le', '-ar', '48000', '-t', total.toFixed(3), out], { timeoutMs: 2 * 60 * 60_000, maxOutputBytes: 8 * 1024 * 1024 });

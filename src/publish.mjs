@@ -12,6 +12,8 @@ import { filterColors } from './render.mjs';
 import { layout, totalDuration, sectionSpans } from '../public/edit-ops.js';
 import { curvesFor, clipEnergy } from '../public/insights.js';
 import { mapCaptions, toSrt, toVtt } from '../public/captions.js';
+import { maskText, censorSet, normalizeRegions, regionFilter, mapRegionRect, framingMap, sourceAspect } from './pro.mjs';
+import { normalizeTransform } from './finishing.mjs';
 import { CJK_RE, splitWords } from '../public/transcript.js';
 // Width in "Latin units" for the fixed-size font used by the publish pack:
 // Han / Hiragana / Katakana and full-width punctuation take twice the room of
@@ -200,11 +202,14 @@ export async function pickStills(project, { count = 3, tools = findFfmpegTools()
 }
 
 /** Render a thumbnail/cover with an optional big title and a brand accent bar. */
-async function renderStill({ source, time, out, width, height, focusX = 0.5, focusY = 0.5, title, titleFile, lines = 1, fontFile, colors, tools, drawtext }) {
+async function renderStill({ source, time, out, width, height, focusX = 0.5, focusY = 0.5, title, titleFile, lines = 1, fontFile, colors, tools, drawtext, clip = null, regions = [] }) {
   const c = filterColors(colors);
   const vertical = height > width;
   const size = Math.round((vertical ? width / 7 : width / 13));
   let vf = `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${width}:${height}:(iw-ow)*${focusX}:(ih-oh)*${focusY},eq=contrast=1.06:saturation=1.12,setsar=1`;
+  // Redaction: the regions active at this moment of the edit, mapped from the widescreen frame to this still.
+  const covered = regionFilter(stillRegions({ clip, regions, source, width, height, focusX, focusY }), { input: 'rgin', width, height, duration: 1e6 });
+  if (covered.lines.length) vf = `${vf}[rgin];${covered.lines.join(';')};[${covered.output}]null`;
   if (title && drawtext) {
     // The title block ends at ~86% (vertical, above the platform UI) or ~90% of the height.
     const top = Math.round(height * (vertical ? 0.86 : 0.9) - size * 1.17 * lines);
@@ -214,6 +219,21 @@ async function renderStill({ source, time, out, width, height, focusX = 0.5, foc
   }
   await runProcess(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-n', ...(source.still ? [] : ['-ss', time.toFixed(3)]), '-protocol_whitelist', 'file,pipe', '-i', source.file,
     '-frames:v', '1', '-vf', vf, '-q:v', '2', out], { timeoutMs: 60_000 });
+}
+/**
+ * Regions (timeline-timed, fractions of the widescreen frame) that are active at the still's moment of `clip`
+ * (a layout row), mapped to a still of `width`×`height` cropped at focusX/focusY. Exported for tests.
+ */
+export function stillRegions({ clip, regions, source, width, height, focusX = 0.5, focusY = 0.5 }) {
+  if (!clip || !regions?.length) return [];
+  const t = clip.stillTimeline ?? clip.timelineStart;
+  const transform = normalizeTransform(clip), a = sourceAspect(source);
+  const states = transform.framing === 'fill'
+    ? [{ cover: true, zoom: transform.zoom, focusX: transform.focusX, focusY: transform.focusY }, { cover: true, zoom: transform.zoomEnd, focusX: transform.focusXEnd, focusY: transform.focusYEnd }]
+    : [{ cover: false }];
+  const ref = states.map(st => framingMap(a, 16 / 9, st)), outMap = [framingMap(a, width / height, { cover: true, focusX, focusY })];
+  return regions.filter(g => t >= (g.start ?? 0) - 0.001 && (g.end == null || t < g.end + 0.001))
+    .map(g => { const rect = mapRegionRect(g, ref, outMap); return rect ? { ...g, ...rect, start: 0, end: null } : null; }).filter(Boolean);
 }
 export function wrapTitle(text, max) {
   const value = String(text ?? '');
@@ -264,40 +284,48 @@ export async function buildPublishPack(project, dir, request = {}, { brand = nul
   if (!platforms.length) throw new StudioError('INVALID_PLATFORM', `Choose from ${Object.keys(PUBLISH_PLATFORMS).join(', ')}.`);
   await fs.mkdir(dir, { recursive: true });
   const info = await inspectFfmpeg({ smokeTest: false, tools }).catch(() => ({ capabilities: {} }));
-  const title = clean(request.title ?? project.options.title ?? project.name, 80);
+  // Censored words (studio_censor) are starred in everything meant to be posted: titles, drafts and hashtags.
+  const maskSet = censorSet(project.options.maskWords), mask = t => (maskSet.size && t ? maskText(t, maskSet) : t);
+  const title = mask(clean(request.title ?? project.options.title ?? project.name, 80));
+  const brief = mask(project.options.brief ?? '');
   const titleFile = path.join(dir, `.title-${randomUUID()}.txt`);
   const fontFile = brand?.font && fsSync.existsSync(brand.font) ? brand.font
     : process.platform === 'win32' && fsSync.existsSync('C:\\Windows\\Fonts\\segoeuib.ttf') ? 'C:\\Windows\\Fonts\\segoeuib.ttf' : null;
   const files = [];
   const stills = await pickStills(project, { count: Math.max(1, Math.min(6, Number(request.thumbnails) || 3)), tools });
+  // studio_redact regions hide the same area in the thumbnails, covers and stills as in the render.
+  let regions = [];
+  try { regions = normalizeRegions(project.options.regions ?? []); } catch (e) { throw new StudioError('INVALID_REGION', e.message); }
   try {
     for (const [i, s] of stills.entries()) {
       const source = project.sources[s.sourceIndex];
+      const clip = { ...s.clip, stillTimeline: s.clip.timelineStart + (s.time - s.clip.start) / (s.clip.speed || 1) };
       for (const kind of ['thumbnail', 'cover']) {
         const vertical = kind === 'cover';
         const wrapped = wrapTitle(title, vertical ? 12 : 22);
         await fs.writeFile(titleFile, wrapped, 'utf8');
         const out = path.join(dir, `${kind}-${i + 1}.jpg`);
         await renderStill({ source, time: s.time, out, width: vertical ? 1080 : 1280, height: vertical ? 1920 : 720, focusX: vertical ? s.clip.focusX ?? 0.5 : 0.5, focusY: s.clip.focusY ?? 0.5,
-          title, titleFile, lines: wrapped.split('\n').length, fontFile, colors: brand ? { primary: brand.primary, accent: brand.accent, text: brand.text } : {}, tools, drawtext: info.capabilities?.drawtext });
+          title, titleFile, lines: wrapped.split('\n').length, fontFile, colors: brand ? { primary: brand.primary, accent: brand.accent, text: brand.text } : {}, tools, drawtext: info.capabilities?.drawtext, clip, regions });
         files.push({ kind, file: out, sourceIndex: s.sourceIndex, sourceTime: Math.round(s.time * 1000) / 1000, quality: s.quality });
       }
       const plain = path.join(dir, `still-${i + 1}.jpg`);
-      await renderStill({ source, time: s.time, out: plain, width: 1920, height: 1080, tools, drawtext: false });
+      await renderStill({ source, time: s.time, out: plain, width: 1920, height: 1080, tools, drawtext: false, clip, regions });
       files.push({ kind: 'still', file: plain, sourceIndex: s.sourceIndex, sourceTime: Math.round(s.time * 1000) / 1000 });
     }
   } finally { await fs.rm(titleFile, { force: true }).catch(() => {}); }
   const cues = mapCaptions(project.options.captions ?? [], project.plan.clips, Number(project.options.captionOffset) || 0);
+  for (const c of cues) c.text = mask(c.text);
   if (cues.length) {
     const srt = path.join(dir, 'captions.srt'); await fs.writeFile(srt, toSrt(cues), 'utf8'); files.push({ kind: 'captions', file: srt });
     const vtt = path.join(dir, 'captions.vtt'); await fs.writeFile(vtt, toVtt(cues), 'utf8'); files.push({ kind: 'captions', file: vtt });
   }
   const chapterList = chapters(project.plan.clips, project.options);
-  const tags = uniqueHashtags([...(brand?.hashtags ?? []), ...hashtags(title, project.options.brief ?? '')]).slice(0, 6);
+  const tags = uniqueHashtags([...(brand?.hashtags ?? []), ...hashtags(title, brief)]).slice(0, 6);
   // #104: an empty endTitle is no call to action. metadataDrafts already drops
   // a falsy cta; say it here too so a blank line is never mistaken for one.
-  const cta = project.options.endTitle || undefined;
-  const drafts = metadataDrafts({ title, brief: project.options.brief, cta, chapterList, tags, platforms });
+  const cta = mask(project.options.endTitle) || undefined;
+  const drafts = metadataDrafts({ title, brief: brief || undefined, cta, chapterList, tags, platforms });
   const md = [`# ${title}`, '', `Revision ${project.revision} · ${totalDuration(project.plan.clips).toFixed(1)} s · drafts — review before posting.`, '',
     ...(chapterList.length ? ['## Chapters', '', ...chapterList.map(c => c.line), ''] : []),
     ...Object.values(drafts).flatMap(d => [`## ${d.platform}`, '', ...(d.title ? [`**Title:** ${d.title}`, ''] : []), d.description, '']),

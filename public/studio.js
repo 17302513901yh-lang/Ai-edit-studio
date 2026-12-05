@@ -12,6 +12,7 @@ import { initDirector07, render07, onTab07, reset07, decorateExport } from './di
 import { initDirector08, render08, onTab08, reset08 } from './director08.js';
 import { initDirector09, render09, onTab09 } from './director09.js';
 import { initMusic, renderMusic, onTabMusic } from './music.js';
+import { initWatch, renderWatch, onTabWatch, resetWatch } from './watch.js';
 
 const $ = id => document.getElementById(id);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -180,7 +181,7 @@ async function openProject(id, { silent = false } = {}) {
   try {
     const { project } = await api(`/api/studio/projects/${id}`);
     player.pause();
-    acceptProject(project); state.dirty = false; state.selection.clear(); state.range = { in: null, out: null }; resetDirector(); reset07(); reset08();
+    acceptProject(project); state.dirty = false; state.selection.clear(); state.range = { in: null, out: null }; resetDirector(); reset07(); reset08(); resetWatch();
     state.playhead = 0; state.srcIn = state.srcOut = null; state.beatInfo = null;
     history.reset(snapshot());
     window.history.replaceState(null, '', `#${id}`);
@@ -294,7 +295,7 @@ function updateChrome() {
   $('beat-sync').disabled = locked || !currentBeats().length || state.clips.length < 2;
   $('detect-beats').disabled = locked || !state.options.music;
   $('style-apply').disabled = locked; $('style-save').disabled = locked || !p;
-  renderDirector(); render07(); render08(); render09(); renderMusic();
+  renderDirector(); render07(); render08(); render09(); renderMusic(); renderWatch();
 }
 function status(text) { $('status-message').textContent = text; }
 function statusView() {
@@ -512,7 +513,7 @@ function renderCues() {
 // ---------------------------------------------------------------- options form
 const NUMBER_FIELDS = ['duration', 'finaleSeconds', 'trimStart', 'trimEnd', 'lookStrength', 'exposure', 'fadeIn', 'fadeOut', 'musicTrimStart', 'narrationStart', 'narrationTrimStart', 'narrationGain', 'captionOffset'];
 const TEXT_FIELDS = ['title', 'label', 'endTitle', 'logo', 'music', 'narration', 'brief'];
-const SELECT_FIELDS = ['progressBar', 'masterFormat', 'socialSize', 'sourceChannel', 'captionPosition', 'captionAnimation', 'captionCase', 'voiceEnhance'];
+const SELECT_FIELDS = ['progressBar', 'masterFormat', 'socialSize', 'sourceChannel', 'captionPosition', 'captionAnimation', 'captionCase', 'voiceEnhance', 'waveform'];
 const CHECK_FIELDS = ['duckMusic', 'reduceRumble', 'exportVertical', 'exportShare', 'exportSquare', 'exportPortrait'];
 function fillOptions() {
   const o = state.options;
@@ -824,7 +825,7 @@ function switchTab(side, tab) {
   $$('.tab-body', panel).forEach(b => { b.hidden = b.dataset.panel !== tab; });
   if (tab === 'history' || tab === 'agent') loadHistory();
   if (tab === 'agent') { $('agent-config').textContent = agentConfig($$('#agent-client .active')[0]?.dataset.client); }
-  onTab(tab); onTab07(tab); onTab08(tab); onTab09(tab); onTabMusic(tab);
+  onTab(tab); onTab07(tab); onTab08(tab); onTab09(tab); onTabMusic(tab); onTabWatch(tab);
 }
 for (const side of ['left', 'right']) $$(`.${side} .tabs button`).forEach(b => b.onclick = () => switchTab(side, b.dataset.tab));
 
@@ -1080,6 +1081,7 @@ initDirector07({ state, api, endpoint, toast, status, save, acceptProject, rende
   sources, peekSource, refreshList, openProject: id => openProject(id), pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initDirector09({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, history, snapshot, fillOptions, updateChrome, conflict, busy, edit, setOption, upload,
   pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
+initWatch({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, seek, conflict, busy, edit, pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initMusic({ state, api, endpoint, toast, save, acceptProject, renderAll, statusView, history, snapshot, fillOptions, updateChrome, conflict, busy });
 initDirector08({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, seek, history, snapshot, fillOptions, updateChrome, conflict, busy, edit, peekSource,
   pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });

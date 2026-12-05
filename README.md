@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/site/assets/icon.png" alt="AI Edit Studio icon" width="96" height="96"></p>
 
-# AI Edit Studio — Director 0.12
+# AI Edit Studio — Director 0.14
 <p align="center"><b>Your footage. Your story. Your studio.</b><br>A local-first video editor for creators and their AI agents.</p>
 <p align="center"><a href="https://laaielichter.github.io/Ai-edit-studio/">Project website</a> · <a href="#install-and-start-windows-beta">Get started</a> · <a href="docs/INTEGRATIONS.md">Connect your agent</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
 
@@ -11,7 +11,7 @@
 ## One studio. Your final cut.
 
 A **local-first video editor** for creators, game developers and their agents. One engine with a
-pro timeline for people and the same 59 tools for agents (MCP, HTTP/OpenAPI, CLI). Your footage never
+pro timeline for people and the same 68 tools for agents (MCP, HTTP/OpenAPI, CLI). Your footage never
 leaves your machine; originals are only read.
 
 *Formerly Game Trailer Studio. Existing projects, storage paths, `GAME_TRAILER_STUDIO_*` settings and the
@@ -19,6 +19,72 @@ leaves your machine; originals are only read.
 [docs/README.nl.md](docs/README.nl.md). Hindi quick start: [docs/README.hi.md](docs/README.hi.md).*
 
 ## What it does
+
+**New in 0.14 — watch and fix**
+
+- **The director's review of the finished render** (`studio_watch`) — an agent cannot see or hear its own result, so
+  the studio watches and listens for it. Every text and a sample of the captions are drawn again exactly as the render
+  draws them, at the render's own size, so their real place is known. It reports:
+  - text and captions that are hard to read against the picture behind them (a measured contrast ratio);
+  - text and captions under the interface of TikTok, Reels, Shorts and Stories (9:16 renders), text over captions,
+    letters cut off at the edge and text that is on screen too briefly to read;
+  - dead air in the final mix and a chopped-off ending;
+  - with a transcript, a cut inside a spoken word and an ending in the middle of a sentence.
+
+  Each issue has a time and, where one exists, a fix marked `safe` or `creative`. Everything `studio_check` reports is
+  in the same answer, with one score and grade.
+- **The finish loop** (`action:"fix"`) — a draft render, watch, the fixes of that pass as one revision, render and watch
+  again, until nothing fixable is left (3 passes by default, at most 5). A pass that lowers the score is taken back and
+  a fix is never tried twice. It ends with the final render, a before/after contact sheet and the `studio_restore`
+  call that undoes the whole loop. `dryRun:true` shows the plan first.
+- **Safe means safe** — on its own the loop removes no footage but measured silence, reorders nothing and moves no cut
+  except out of a spoken word or to let the last sentence finish; it may move a text or the captions, put them on a
+  box or keep a text up longer. Snapping cuts to
+  the beat, deleting or trimming a shot for another reason, a fade-out, or a silence cut that a voice-over, a later
+  text or layer, or another shot of the same footage depends on are creative: applied only with `apply:"all"`.
+- **In the editor and the terminal** — the Check tab has **Watch the render** (*Watch the last render* with a *Go to*
+  and a fix button per issue, and *Watch and fix*); `node cli.mjs studio watch --action fix --wait` follows the loop.
+- **Limits** — measurements, not taste. Up to 12 texts and 6 caption cues per render; the fixed opening title, end
+  title and label are not measured; Shorts and Stories use a generic centred safe box, not the apps' own buttons.
+  Guide: [docs/WATCH.md](docs/WATCH.md).
+
+**New in 0.13 — retakes, censor, split screen, green screen and a ship gate**
+
+- **Retakes** (`studio_retakes`) — repeated takes, false starts and stutters are found in the transcript and removed in
+  one step; the last take stays (or the first). A dry run lists the pairs first.
+- **Censor** (`studio_censor`) — words from a built-in list (English, Dutch) or your own are bleeped or muted, and
+  starred in burned-in captions, SRT/VTT files and publish drafts. The ranges follow every later cut.
+- **Hide part of the picture** (`studio_redact`) — blur, pixelate or box a face, a licence plate or a name for part
+  of the edit. In the editor you drag and resize the area in the monitor. The area is fixed in the frame (no tracking).
+- **Split screen and green screen** — a layer can take the left, right, top or bottom half of the picture, or lose
+  its green or blue background; the monitor shows the key live.
+- **Sound as a waveform** — an audiogram for podcasts and voice clips, drawn in your accent colour (Audio tab).
+- **Ship gate** (`studio_check`) — one check before you deliver: the edit review, the measured render and the rules
+  of a platform (TikTok, Reels, Shorts, story, feed, YouTube, X, LinkedIn, WhatsApp, podcast: length, aspect, file
+  size, loudness) give `pass`, a grade from AAA to C and a fix per issue.
+- **Before and after the render** — `studio_estimate` predicts render time, file size and disk need per format;
+  `studio_convert` makes a GIF, animated WebP, MP3, M4A, WAV or poster image from a render.
+- **Finished video back into shots** (`studio_scenes`) — cut a pre-cut video at its measured scene changes.
+- **Templates with variables** — `{{name}}` in a story, a list of up to 25 rows, one video per row.
+  **Translated captions** (`studio_localize`) land in a copy of the project, replaced or bilingual.
+- **Out-of-range values are refused or reported**, not quietly replaced: a transition longer than half the shorter
+  neighbouring shot, a comment after the end of the edit, music drops outside the music, a camera listed twice.
+- **For agents** — answers carry a compact project summary instead of the whole project, `AI_EDIT_STUDIO_TOOLS=core`
+  gives a short MCP tool list, and reads no longer wait behind a long `studio_wait`.
+
+**New in 0.12 — captions, chapters and a friendlier CLI**
+
+- **SRT and VTT from the timeline** (`studio_export_timeline`) that follow cuts, speed changes and caption offsets;
+  full renders embed MP4 chapters, and the chapters export warns when YouTube would ignore the list.
+- **Exact frame rates** — 23.976, 29.97 and 59.94 fps keep their rate in EDL, FCPXML and OTIO (drop-frame timecode
+  for 29.97 and 59.94).
+- **CLI** — `node cli.mjs studio <tool> --help` lists a tool's arguments, each one a kebab-case flag.
+
+**New in 0.11 — story documents**
+
+- **One JSON document, one video** (`studio_apply`) — generated scenes (title, counter, bars, terminal, chips,
+  end card) and your own footage, timed in beats at the music's BPM, with safe areas for Story, Reels, TikTok and
+  Shorts. A dry run returns the beat schedule and warnings without rendering.
 
 **New in 0.10 — music engine**
 
@@ -92,6 +158,8 @@ leaves your machine; originals are only read.
 - **On-screen text**: title cards, lower thirds, big social text and notes with fades. Source-timed
   **captions** from your SRT that follow every cut. Three caption styles.
 - **Music**: beat detection, snap cuts to the beat, music start offset, ducking under speech.
+- **Layers and hidden areas**: B-roll, picture-in-picture, split screen and green screen layers; blurred, pixelated
+  or boxed areas you drag in the monitor; sound as a waveform. None of them needs a selected shot.
 - **Live quality check**: score, hook strength, jump cuts, flash shots, black frames, caption speed, off-beat cuts — with one-click fixes.
 - **Templates** (Shorts hook, game trailer, YouTube teaser, devlog, cinematic, feed post) and **named styles** shared with your agent.
 - **History** with author per revision, "what changed?" and non-destructive restore. Agent edits appear live.
@@ -116,7 +184,8 @@ leaves your machine; originals are only read.
 One call from footage to renders: `studio_auto_edit`. Text-based editing: `studio_transcribe`, `studio_transcript`,
 `studio_text_edit`. Plus `studio_reframe`, `studio_publish_pack`, `studio_brand`. Atomic `studio_edit` batches on stable clip ids (with `dryRun`), `studio_timeline` + `studio_storyboard`
 to see the edit, `studio_review` with machine-applicable fixes, beats, highlights, styles, caption
-import, history/diff/restore, duplicate and render. Every agent change is a revision with the agent's name.
+import, history/diff/restore, duplicate and render. Before delivery: `studio_check` (ship at `pass:true`), or `studio_watch {action:"fix"}` to have the render watched and repaired first.
+Every agent change is a revision with the agent's name.
 
 ## Install and start (Windows beta)
 
@@ -130,6 +199,9 @@ ai-edit-studio serve        # starts the editor on http://127.0.0.1:32146
 
 As an MCP server for an agent, without installing anything first: `claude mcp add ai-edit-studio -- npx -y ai-edit-studio mcp`
 (the same command works in Cursor, Claude Desktop and Codex configs). Registry name: `io.github.laaielichter/ai-edit-studio`.
+
+The npm package can be a release behind GitHub: `npm view ai-edit-studio version` shows what npm serves. The
+[latest release](https://github.com/laaielichter/Ai-edit-studio/releases/latest) and a source checkout are always current.
 
 **From the download zip:** unzip, double-click `Install-AI-Edit-Studio.cmd` (macOS/Linux: `./install.sh`)
 and follow [INSTALL.md](INSTALL.md). It sets up the data folder and connects Claude Code, OpenAI Codex, Claude Desktop

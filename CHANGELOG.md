@@ -1,7 +1,109 @@
 # Changelog
 
-## Unreleased
+## 0.14.1 — fixes from the 0.13/0.14 audit
 
+- **Hidden areas (`studio_redact`) now hide the same thing in every format.** A region is drawn on the widescreen
+  frame. Vertical, square and ultrawide renders fit or crop the picture differently, and they used to put the box at
+  the same spot of their own frame, so part of what the widescreen render hid could be seen. Each shot now maps the
+  region through its own framing.
+- **The publish pack respects hidden areas.** Thumbnails, covers and stills used to come straight from the source,
+  without the blur or box. They now get the regions that are active at that moment of the edit.
+- **Censored words in captions:**
+  - a censored phrase ("John Smith") is starred only where the whole phrase is said, not every "John" in the captions;
+  - Chinese, Japanese and Korean words are starred in captions and SRT/VTT (those captions have no spaces);
+  - "damn-it" is starred like "damn";
+  - titles, descriptions and hashtags in the publish pack drafts are starred too, as the docs said.
+- **A censored word heard through a J- or L-cut is bleeped.** The bleep used to follow only the picture, so a word
+  that was heard early under the previous shot played unmuted and was reported as "not in the edit".
+- **`studio_scenes` asks for analysis first** on sources that were never analysed, instead of answering "one shot".
+- **`studio_convert` checks its arguments in the engine.** The HTTP route passed the raw body on: an unknown `format`
+  could write a file outside the project folder, and `colors` went into the FFmpeg filter as text. Both are refused now.
+- **The CLI and MCP wait the full 15 minutes on measuring tools.** Node's `fetch` gave up after 300 s, while the
+  error message said 900 s. Calls to the local API no longer use `fetch`.
+- **The GitHub release has the download zip again.** The release workflow builds `AI-Edit-Studio-<version>.zip` and
+  its `.sha256` and attaches them, so the "From the download zip" steps in the README and INSTALL.md work.
+- Smaller fixes: a copy of a project (also the translated copy from `studio_localize`) starts without the original's
+  GIF, MP3 and poster files; `studio_retakes {only:[…]}` reports the seconds it removes, not the total of all retakes;
+  `studio_check` accepts the auto-edit platforms `trailer`, `vlog` and `film` (checked as YouTube); `studio_schema`
+  lists split screen and the 0.13 tools in its capabilities; the docs and the `studio_localize` description say that
+  an import needs `revision`.
+
+## 0.14.0 — watch and fix: studio_watch (68 tools)
+
+- **`studio_watch` watches and listens to the finished render and repairs what it finds (68 tools).** An agent cannot
+  see or hear its own result, so it ships white titles on white walls, text under the app's buttons, dead air and
+  words cut in half. `studio_watch` measures them in the file:
+  - every text and a sample of the captions are drawn again exactly as the render draws them (same style, line
+    breaks and font; drawtext and libass) on a blank frame, so their real place is known; the picture behind the
+    letters gives a contrast ratio (`TEXT_LOW_CONTRAST`, `CAPTIONS_LOW_CONTRAST`);
+  - the interface zones of TikTok, Reels, Shorts and Stories on 9:16 (`TEXT_IN_UI_ZONE`, `CAPTIONS_IN_UI_ZONE`), text
+    over captions, text that runs out of the picture and text that is up too briefly to read;
+  - dead air in the final mix with its times (`DEAD_AIR`) and a chopped-off ending (`ABRUPT_END`);
+  - with a transcript, a cut inside a spoken word (`CUT_MID_WORD`) and an ending in the middle of a sentence
+    (`ENDS_MID_SENTENCE`);
+  - on top of everything `studio_check` reports, in one score and grade.
+
+  Each issue has a time and, where one exists, `fix.operations` for `studio_edit`, marked `auto:"safe"` or
+  `"creative"`. `action:"fix"` runs the closed loop as a job: a draft render, watch, the fixes of the pass as one
+  revision, render and watch again, until nothing fixable is left (at most `maxPasses`). A pass that lowers the score
+  is taken back, a fix is never tried twice, and the loop ends with the final render, a before/after contact sheet
+  and the `studio_restore` call that undoes it. `dryRun:true` shows the plan. Also `node cli.mjs studio watch …`, the
+  **Watch the render** panel in the editor's Check tab and the guide [docs/WATCH.md](docs/WATCH.md).
+
+  `auto:"safe"` never snaps the cuts to the beat and never trims a shot except to move a cut out of a word or to let
+  the last sentence finish; a dead-air cut is creative when a voice-over is on the timeline or another shot plays the
+  same footage. A loop that a restart cut off reports `status:"interrupted"` with its `undo`. `studio_watch` needs a
+  running Studio 0.14 or later (older ones answer `RESTART_REQUIRED`).
+
+## 0.13.0 — retakes, censor, split screen, green screen and a ship gate (67 tools)
+
+Editor and stricter values:
+
+- **The editor has controls for the 0.13 picture features:** a layer can be a split screen (left, right, top or bottom half) or lose its green or blue background, "Hide part of the picture" adds blurred, pixelated or boxed areas that you drag and resize in the monitor, a green screen layer is keyed live in the monitor, and the Audio tab has "Sound as a waveform". Layers and hidden areas no longer need a selected shot. All in English and Dutch.
+- **Values outside their range are refused or reported instead of quietly replaced:**
+  - a `transitionSeconds` longer than half of the shorter neighbouring shot gives a `warnings` entry on `studio_edit` that names the shot and the length the render uses;
+  - `studio_comments {action:"add"}` refuses a `time` after the end of the edit (it used to be stored at another time);
+  - `studio_music` refuses `drops` outside the music;
+  - `studio_multicam` refuses a camera listed twice or a source that does not exist;
+  - `studio_render {preview:true}` refuses `formats` (they were ignored).
+
+New tools:
+
+- **`studio_retakes`** finds repeated takes, false starts and stutters in the transcript and removes all but the last (or first) take. `dryRun:true` lists them first.
+- **`studio_censor`** bleeps or mutes words from a built-in list (English, Dutch) or your own, and stars them in burned-in captions, SRT/VTT and publish drafts. The ranges are source times, so they follow every later edit.
+- **`studio_redact`** blurs, pixelates or boxes a region of the picture (a face, a licence plate, a name) for a time range.
+- **`studio_scenes`** cuts a finished video back into its shots from the measured scene changes.
+- **`studio_check`** is the ship gate: review + render QC + platform rules (aspect, length, size, loudness for TikTok, Reels, Shorts, YouTube, feed, WhatsApp and more) in one answer with `pass`, a grade (AAA…C) and a fix per issue.
+- **`studio_estimate`** predicts render time, file size and disk need per format, and calibrates on this machine's earlier renders.
+- **`studio_convert`** makes a GIF, animated WebP, MP3, WAV or poster image from a render.
+- **`studio_localize`** exports caption lines for translation and imports them into a copy of the project (`"name [es]"`), replaced or bilingual.
+
+New in existing tools:
+
+- **Split screen:** overlays take `mode:"split"` with `position` `left`, `right`, `top` or `bottom`.
+- **Green screen:** overlays take `key` (`green`, `blue` or `#rrggbb`), `keySimilarity` and `keyBlend`.
+- **Audiogram:** `options.waveform` (`bottom`, `center`) draws the sound as a waveform in the accent colour.
+- **Story templates:** a story may contain `{{variables}}`; `studio_apply {story, variables}` fills them and `rows:[…]` (up to 25) builds one video per row. A missing value is refused with `MISSING_VARIABLES`.
+
+For agents and the plugin:
+
+- **Compact answers:** every tool except `studio_get` returns a project summary (counts, settings, the last exports) instead of the whole project, which could be hundreds of kilobytes on long edits. `studio_get {view:"summary"}` asks for the same, and `studio_list` returns short entries.
+- **A smaller tool list:** the options schema is published once (in `studio_update`), and `AI_EDIT_STUDIO_TOOLS=core` (or a list of tool names) limits the MCP tool list. Every tool still works when called by name.
+- **MCP:** reads and waits run side by side, so a ping or `studio_get` no longer sits behind a 280 s `studio_wait`; workflow skills are served as prompts; answers carry `structuredContent`; long calls send progress notifications; cancelled requests are dropped.
+- **The CLI and MCP no longer give up after 35 s** on `studio_wait`, `studio_qc`, `studio_sync`, `studio_multicam` and other measuring tools.
+
+Fixes:
+
+- **A shot's `gain` in the last three seconds was ignored**, so a muted last shot could still be heard. The gain is now decided per small audio frame.
+- **A queued render that failed left the project on "rendering" forever.** It is now marked failed, and a busy engine puts the job back in the queue.
+- **A data folder with an apostrophe (`O'Brien`) broke every render with text.** Filter paths are escaped for both parsing levels.
+- **`studio_qc` reported a wrong duration for range and compare renders.**
+- **`studio_restore` to a revision without an edit answered "restored"** and left an empty project; it is refused with `REVISION_EMPTY`.
+- **A change without `revision`** answers `INVALID_ARGUMENTS` ("revision is required") instead of `REVISION_CONFLICT`, and an edit that changes nothing no longer makes a revision (`unchanged:true`).
+- **`studio_music {action:"provider"}` without a key deleted the saved key;** it now reports the status.
+- A damaged transcript file no longer breaks every tool that reads it, the frame cache drops its oldest frames instead of refusing new ones, and unexpected server errors are written to the log.
+
+- **The agent guide in English, section 4** (`docs/AGENT-GUIDE.en.md`): source and render frames with `studio_frame`, importing and exporting captions (source times in, edited times out), reviewing a `studio_silence` proposal, static crops with `framing`, `zoom` and `focusX`/`focusY`, and a local narration track with `sourceChannel` and `duckMusic`, checked on generated local media. Thanks to @Daiyuanranfeng! (#141, #183)
 - **The agent guide in English, section 3** (`docs/AGENT-GUIDE.en.md`): look, check and improve (`studio_timeline`, `studio_storyboard`, `studio_highlights`, `studio_review` with its `fix.operations`, a preview checked by export ID, `studio_diff` and `studio_restore`) and the full terminal workflow from `create` to the final MP4s, with the current `--project-id` flags, the 30-minute `--wait` and `WAIT_TIMEOUT`, and the project states, replayed on a local clip. Thanks to @Daiyuanranfeng! (#141, #180)
 - **The agent guide in English, section 2** (`docs/AGENT-GUIDE.en.md`): every tool and every `studio_edit` operation as `studio_schema` returns them on 0.12 (59 tools, 26 operations with their exact shapes, where the Dutch guide still lists 20 and 15), a worked `studio_edit` request and the real CLI flags. Thanks to @17302513901yh-lang! (#141, #178)
 - **The agent guide in English, section 1** (`docs/AGENT-GUIDE.en.md`): how to connect (runtime, the default data folders and which variable sets another one for the plugin launcher and for `node cli.mjs` / `mcp.mjs` / `server.mjs`, when the studio uses the network, the MCP config, protocol versions, the shared daemon, `ENGINE_BUSY` and `queue:true`) and source times versus edit times, following the Dutch guide as of 0.12. The README and AGENTS.md link to it; sections 2 to 5 follow one per PR. Thanks to @17302513901yh-lang! (#141, #176)

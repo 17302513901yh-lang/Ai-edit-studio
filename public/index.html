@@ -9,7 +9,7 @@
 <body>
 <a class="skip" href="#app">Skip to the editor</a>
 <header class="topbar">
-  <a class="brand" href="/" title="Home"><span class="mark" aria-hidden="true">▸</span><span class="brand-name">AI EDIT <b>STUDIO</b></span><small>DIRECTOR 0.12</small></a>
+  <a class="brand" href="/" title="Home"><span class="mark" aria-hidden="true">▸</span><span class="brand-name">AI EDIT <b>STUDIO</b></span><small>DIRECTOR 0.14</small></a>
   <div class="project-bar" id="project-bar" hidden>
     <span id="project-title" class="project-title"></span>
     <span id="revision" class="chip" title="Saved revision"></span>
@@ -43,7 +43,7 @@
         <button id="welcome-agent" class="ghost big">Connect your agent</button><a class="ghost big" href="launch.html">Product page ↗</a></div>
       <ul class="proof">
         <li><b>100% local</b> No upload, no account, originals stay untouched</li>
-        <li><b>Agent-native</b> 59 tools via MCP, HTTP/OpenAPI and CLI · atomic edits, storyboard & review</li>
+        <li><b>Agent-native</b> 68 tools via MCP, HTTP/OpenAPI and CLI · atomic edits, storyboard & review</li>
         <li><b>Edit once</b> 16:9, 9:16, 1:1, 4:5 and WhatsApp from one timeline · up to 20 minutes</li>
       </ul>
     </div>
@@ -93,6 +93,8 @@
           <video id="video-b" preload="auto" playsinline></video>
           <img id="stage-img" class="stage-img" alt="" hidden>
           <video id="stage-layer" class="stage-layer" muted playsinline preload="auto" hidden></video>
+          <canvas id="stage-key" class="stage-layer" hidden></canvas>
+          <div id="stage-regions" class="stage-regions" aria-hidden="true"></div>
           <div id="overlay-title" class="overlay-title" hidden></div>
           <div id="overlay-caption" class="overlay-caption" hidden></div>
           <div id="overlay-end" class="overlay-end" hidden></div>
@@ -172,10 +174,6 @@
             <div class="row-actions"><button type="button" id="tz-punch" class="ghost" title="Zoom changes on sentence starts, ! and ? (needs a transcript) or loud moments">Zooms on emphasis</button><button type="button" id="tz-push" class="ghost" title="A slow push-in or pull-out per shot">Slow push-ins</button><button type="button" id="tz-broll" class="ghost" title="Cutaways from sources not in the edit, where their name is said, else over calm stretches">Auto B-roll</button></div>
             <p class="help">Zooms work on the selected shots (Ctrl+A selects all). B-roll uses recordings that are not in the edit; name them after what they show.</p>
           </fieldset>
-          <fieldset class="framing"><legend>Layers above the edit <small>B-roll · picture-in-picture</small></legend>
-            <div id="overlay-list" class="overlay-list"></div>
-            <p class="help">In the Source monitor set In/Out and click “Layer at playhead”. The main sound keeps playing under B-roll.</p>
-          </fieldset>
           <fieldset class="framing"><legend>Colour & image</legend>
             <label class="range-label">Brightness <output id="shot-brightness-out">0</output><input id="shot-brightness" type="range" min="-0.3" max="0.3" step="0.01" value="0"></label>
             <label class="range-label">Contrast <output id="shot-contrast-out">1.00</output><input id="shot-contrast" type="range" min="0.5" max="1.5" step="0.01" value="1"></label>
@@ -188,6 +186,18 @@
           <div class="row-actions"><button type="button" id="shot-split" class="ghost">Cut at playhead</button><button type="button" id="shot-delete" class="ghost danger">Delete</button></div>
           <p class="help">Shift-click selects several shots; speed, audio, colour and transitions then apply to all of them.</p>
         </form>
+        <div id="edit-layers" class="form whole-edit">
+          <fieldset class="framing"><legend>Layers above the edit <small>B-roll · picture-in-picture · split screen · green screen</small></legend>
+            <div id="overlay-list" class="overlay-list"></div>
+            <p class="help">In the Source monitor set In/Out and click “Layer at playhead”. The main sound keeps playing under B-roll.</p>
+            <p class="help">Split screen puts the layer on one half and the edit on the other. Green screen removes the green or blue background of the layer; the monitor shows it live.</p>
+          </fieldset>
+          <fieldset class="framing"><legend>Hide part of the picture <small>blur · pixelate · box</small></legend>
+            <div id="region-list" class="overlay-list"></div>
+            <div class="row-actions"><button type="button" id="region-add" class="ghost" title="Add an area at the playhead; then set where it is and for how long">Hide an area at playhead</button></div>
+            <p class="help">For a face, a licence plate or a name. Drag the outline in the monitor to move it and its corner to resize it; the render blurs it.</p>
+          </fieldset>
+        </div>
       </div>
 
       <div class="tab-body" data-panel="check" hidden>
@@ -197,6 +207,12 @@
         <div class="row-actions"><button id="fix-all" class="secondary" disabled>Apply all safe fixes</button></div>
         <ol id="issues" class="issues"></ol>
         <p class="help">Measured heuristics: motion, sound, black frames, timing. No judgement about story or taste.</p>
+        <h3>Watch the render</h3>
+        <p class="help">Looks at and listens to the finished render: where text and captions land, whether they can be read there, the buttons an app puts over them, dead air and cuts inside a word.</p>
+        <label>Made for<select id="watch-platform"><option value="">No platform</option><option value="tiktok">TikTok</option><option value="reels">Instagram Reels</option><option value="shorts">YouTube Shorts</option><option value="story">Instagram Story</option><option value="feed">Instagram feed</option><option value="youtube">YouTube</option><option value="x">X</option><option value="linkedin">LinkedIn</option><option value="whatsapp">WhatsApp</option><option value="podcast">Podcast video</option></select></label>
+        <label class="toggle"><input id="watch-all" type="checkbox"> Also apply fixes that delete or move shots</label>
+        <div class="row-actions"><button id="watch-run" class="secondary" type="button">Watch the last render</button><button id="watch-fix" class="primary" type="button" title="Renders a draft, applies the fixes, renders and watches again until nothing fixable is left, then renders the final version">Watch and fix</button></div>
+        <div id="watch-result" class="watch-result" aria-live="polite"></div>
       </div>
 
       <div class="tab-body form" data-panel="style" hidden>
@@ -269,6 +285,7 @@
         <label>Source channels<select id="sourceChannel"><option value="stereo">Original stereo</option><option value="left">Left to both ears</option><option value="right">Right to both ears</option><option value="mono">Mono</option></select></label>
         <p class="help">Silence tool: <button id="silence-proposal" class="link" type="button">shorten silences (proposal)</button>. Only use audio you have the rights to.</p>
         <h3>Voice & loudness</h3>
+        <label>Sound as a waveform <small>audiogram for podcasts</small><select id="waveform"><option value="off">Off</option><option value="bottom">At the bottom</option><option value="center">In the centre</option></select></label>
         <div class="two"><label>Voice enhance<select id="voiceEnhance"><option value="off">Off</option><option value="light">Light clean-up</option><option value="strong">Strong (podcast)</option></select></label>
           <label>Loudness target<select id="loudness-target"><option value="-14">−14 LUFS · social & YouTube</option><option value="-16">−16 LUFS · podcast</option><option value="-23">−23 LUFS · broadcast</option><option value="off">Off</option></select></label></div>
         <p class="help">Voice enhance removes hum and noise, adds presence and tames sharp S-sounds. The loudness target is measured on the final mix; check it with “Check quality” on an export.</p>

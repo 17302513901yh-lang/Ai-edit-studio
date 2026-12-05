@@ -4,6 +4,7 @@ import { layout, totalDuration, mergeRanges, sectionSpans, applyOperations, LIMI
 import { curvesFor, clipEnergy, highlights } from '../public/insights.js';
 import { findFillers, findPauses, wordsInEdit, bare, joinWords, splitWords } from '../public/transcript.js';
 import { mapCaptions, toSrt, toVtt } from '../public/captions.js';
+import { maskText, censorSet } from './pro.mjs';
 import { sentences } from './clips.mjs';
 
 const STEP = 0.5;
@@ -327,6 +328,8 @@ export function exportTimeline({ format, clips, sources, options = {}, name = 'E
   const df = den !== 1 && (base === 30 || base === 60); // NTSC drop-frame rates (29.97, 59.94); 23.976 stays non-drop
   if (format === 'srt' || format === 'vtt') {
     const cues = mapCaptions(options.captions ?? [], clips, Number(options.captionOffset) || 0);
+    // Censored words stay censored in the subtitle file.
+    const masked = censorSet(options.maskWords); if (masked.size) for (const c of cues) c.text = maskText(c.text, masked);
     if (!cues.length) throw new Error('No captions are available for this edit. Add or import captions before exporting SRT or VTT.');
     return format === 'srt'
       ? { extension: 'srt', mime: 'application/x-subrip', content: toSrt(cues) }

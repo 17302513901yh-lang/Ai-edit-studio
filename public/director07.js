@@ -1,7 +1,7 @@
 // Director 0.7 editor features: clip finder, sound & motion (J/L cuts, punch-ins, speed ramps,
 // freeze frames), layers (B-roll / picture-in-picture), voice & loudness, render QC, queue and recipes.
 import { t } from './i18n.js';
-import { formatTime, OVERLAY_MODES, OVERLAY_POSITIONS } from './edit-ops.js';
+import { formatTime, OVERLAY_MODES, OVERLAY_POSITIONS, SPLIT_SIDES, totalDuration } from './edit-ops.js';
 
 const $ = id => document.getElementById(id);
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
@@ -81,18 +81,99 @@ function renderLayers() {
     head.style.cursor = 'pointer'; head.onclick = () => ctx.seek(o.at);
     const controls = el('div', 'controls');
     const mode = el('select'); mode.append(...Object.entries(OVERLAY_MODES).map(([k, v]) => option(k, t(v)))); mode.value = o.mode;
-    const pos = el('select'); pos.append(...Object.entries(OVERLAY_POSITIONS).map(([k, v]) => option(k, t(v)))); pos.value = o.position; pos.disabled = o.mode === 'full';
-    const size = el('select'); size.append(...[[0.22, t('Small')], [0.32, t('Medium')], [0.45, t('Large')]].map(([v, l]) => option(String(v), l))); size.value = String([0.22, 0.32, 0.45].reduce((a, b) => (Math.abs(b - o.size) < Math.abs(a - o.size) ? b : a))); size.disabled = o.mode === 'full';
+    const split = o.mode === 'split';
+    const pos = el('select'); pos.append(...Object.entries(OVERLAY_POSITIONS).filter(([k]) => SPLIT_SIDES.includes(k) === split).map(([k, v]) => option(k, t(v)))); pos.value = o.position; pos.disabled = o.mode === 'full';
+    const size = el('select'); size.append(...[[0.22, t('Small')], [0.32, t('Medium')], [0.45, t('Large')]].map(([v, l]) => option(String(v), l))); size.value = String([0.22, 0.32, 0.45].reduce((a, b) => (Math.abs(b - o.size) < Math.abs(a - o.size) ? b : a))); size.disabled = o.mode !== 'pip';
+    const key = el('select'); key.title = t('Remove a green or blue background from this layer');
+    key.append(option('', t('No green screen')), option('#00ff00', t('Green screen')), option('#0000ff', t('Blue screen')));
+    if (o.key && !['#00ff00', '#0000ff'].includes(o.key)) key.append(option(o.key, `${t('Key colour')} ${o.key}`));
+    key.value = o.key ?? '';
     const sound = el('select'); sound.append(option('0', t('Muted')), option('0.5', t('Low sound')), option('1', t('Full sound'))); sound.value = String(o.gain >= 1 ? 1 : o.gain > 0 ? 0.5 : 0);
     const remove = el('button', 'ghost danger', '×'); remove.type = 'button'; remove.title = t('Remove layer');
-    mode.onchange = () => ctx.edit([{ op: 'update_overlay', index, mode: mode.value }], t('Layer'));
+    // A split takes a half, the other modes a corner: change the place together with the mode.
+    mode.onchange = () => ctx.edit([{ op: 'update_overlay', index, mode: mode.value, ...((mode.value === 'split') !== split ? { position: mode.value === 'split' ? 'right' : 'top-right' } : {}) }], t('Layer'));
+    key.onchange = () => ctx.edit([{ op: 'update_overlay', index, key: key.value }], t('Layer'));
     pos.onchange = () => ctx.edit([{ op: 'update_overlay', index, position: pos.value }], t('Layer'));
     size.onchange = () => ctx.edit([{ op: 'update_overlay', index, size: Number(size.value) }], t('Layer'));
     sound.onchange = () => ctx.edit([{ op: 'update_overlay', index, gain: Number(sound.value) }], t('Layer'));
     remove.onclick = () => ctx.edit([{ op: 'remove_overlay', index }], t('Layer removed'));
-    controls.append(mode, pos, size, remove); box.append(head, controls, sound);
+    controls.append(mode, pos, size, remove); const more = el('div', 'two'); more.append(sound, key); box.append(head, controls, more);
     return box;
   }));
+}
+
+// ------------------------------------------------------------------ hidden areas (blur, pixelate, box)
+const REGION_MODES = { blur: 'Blur', pixelate: 'Pixelate', box: 'Box' };
+const setRegions = (rows, label) => ctx.edit([{ op: 'set_options', options: { regions: rows } }], label);
+function addRegion() {
+  const { state } = ctx, rows = state.options.regions ?? [];
+  if (!state.clips.length) return ctx.toast(t('Make an edit first; a hidden area belongs to the edit.'));
+  if (rows.length >= 20) return ctx.toast(t('At most 20 hidden areas.'));
+  const total = totalDuration(state.clips), start = Math.min(Math.round(state.playhead * 10) / 10, Math.max(0, total - 0.5));
+  setRegions([...rows, { x: 0.35, y: 0.3, w: 0.3, h: 0.3, start, end: Math.min(Math.round(total * 10) / 10, start + 3), mode: 'blur', strength: 0.7, color: '#000000', label: '' }], t('Hidden area added'));
+}
+function renderRegions() {
+  const root = $('region-list'); if (!root) return;
+  const rows = ctx.state.options.regions ?? [];
+  if ($('region-add')) $('region-add').disabled = ctx.busy() || !ctx.state.clips.length;
+  if (!rows.length) { root.replaceChildren(el('p', 'muted small', t('Nothing is hidden.'))); return; }
+  const total = Math.round(totalDuration(ctx.state.clips) * 10) / 10;
+  root.replaceChildren(...rows.map((g, index) => {
+    const box = el('div', 'overlay-row region-row');
+    const head = el('div', 'muted small', `${index + 1} · ${t(REGION_MODES[g.mode] ?? 'Blur')} · ${formatTime(g.start ?? 0, 1)} – ${g.end == null ? t('end') : formatTime(g.end, 1)}`);
+    head.style.cursor = 'pointer'; head.onclick = () => ctx.seek(g.start ?? 0);
+    const change = patch => {
+      const next = { ...g, ...patch };
+      // Keep the area inside the frame and the end after the start, so one field never makes the whole edit invalid.
+      next.w = Math.min(next.w, Math.round((1 - next.x) * 1000) / 1000); next.h = Math.min(next.h, Math.round((1 - next.y) * 1000) / 1000);
+      if (next.w < 0.01 || next.h < 0.01) return ctx.toast(t('The area must stay inside the picture.'));
+      if (next.end != null && next.end <= next.start) next.end = Math.round((next.start + 0.5) * 10) / 10;
+      setRegions(rows.map((r, k) => (k === index ? next : r)), t('Hidden area'));
+    };
+    const percent = (name, field, min) => {
+      const label = el('label', '', t(name)), input = el('input'); input.type = 'number'; input.min = String(min); input.max = '100'; input.step = '1'; input.value = String(Math.round(g[field] * 100));
+      input.onchange = () => { const v = Number(input.value); if (!Number.isFinite(v) || v < min || v > 100) { input.value = String(Math.round(g[field] * 100)); return ctx.toast(t('Give a percentage of the picture ({a}–100).', { a: min })); } change({ [field]: v / 100 }); };
+      label.append(input); return label;
+    };
+    const place = el('div', 'place'); place.append(percent('Left %', 'x', 0), percent('Top %', 'y', 0), percent('Width %', 'w', 1), percent('Height %', 'h', 1));
+    const seconds = (name, field, fallback) => {
+      const label = el('label', '', t(name)), input = el('input'); input.type = 'number'; input.min = '0'; input.max = String(total); input.step = '0.1'; input.value = String(g[field] ?? fallback);
+      input.onchange = () => { const v = Number(input.value); if (!Number.isFinite(v) || v < 0 || v > total) { input.value = String(g[field] ?? fallback); return ctx.toast(t('Give a time inside the edit (0–{s} s).', { s: total })); } change({ [field]: Math.round(v * 1000) / 1000 }); };
+      label.append(input); return label;
+    };
+    const mode = el('select'); mode.append(...Object.entries(REGION_MODES).map(([k, v]) => option(k, t(v)))); mode.value = g.mode ?? 'blur';
+    mode.onchange = () => change({ mode: mode.value });
+    const modeLabel = el('label', '', t('How')); modeLabel.append(mode);
+    const remove = el('button', 'ghost danger', '×'); remove.type = 'button'; remove.title = t('Show this area again');
+    remove.onclick = () => setRegions(rows.filter((r, k) => k !== index), t('Hidden area removed'));
+    const when = el('div', 'when'); when.append(seconds('From (s)', 'start', 0), seconds('To (s)', 'end', total), modeLabel, remove);
+    box.append(head, place, when);
+    return box;
+  }));
+}
+
+/** Drag a hidden area in the monitor to move it; drag its corner to resize it. One edit per drag. */
+function wireRegionDrag() {
+  const root = $('stage-regions'); if (!root) return;
+  root.addEventListener('pointerdown', ev => {
+    const box = ev.target.closest('i'); if (!box || ctx.busy()) return;
+    const index = Number(box.dataset.index), rows = ctx.state.options.regions ?? [], g = rows[index]; if (!g) return;
+    ev.preventDefault();
+    const frame = root.getBoundingClientRect(), resize = ev.target.tagName === 'B', x0 = ev.clientX, y0 = ev.clientY;
+    const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), r3 = v => Math.round(v * 1000) / 1000;
+    let next = g;
+    box.classList.add('dragging'); box.setPointerCapture(ev.pointerId);
+    const move = e => {
+      const dx = (e.clientX - x0) / frame.width, dy = (e.clientY - y0) / frame.height;
+      next = resize ? { ...g, w: r3(clamp(g.w + dx, 0.02, 1 - g.x)), h: r3(clamp(g.h + dy, 0.02, 1 - g.y)) } : { ...g, x: r3(clamp(g.x + dx, 0, 1 - g.w)), y: r3(clamp(g.y + dy, 0, 1 - g.h)) };
+      Object.assign(box.style, { left: `${next.x * 100}%`, top: `${next.y * 100}%`, width: `${next.w * 100}%`, height: `${next.h * 100}%` });
+    };
+    const up = () => {
+      box.removeEventListener('pointermove', move); box.classList.remove('dragging');
+      if (next !== g) setRegions(rows.map((r, k) => (k === index ? next : r)), t('Hidden area'));
+    };
+    box.addEventListener('pointermove', move); box.addEventListener('pointerup', up, { once: true }); box.addEventListener('pointercancel', up, { once: true });
+  });
 }
 
 // ------------------------------------------------------------------ shot: sound & motion
@@ -187,7 +268,7 @@ function renderRun() {
 // ------------------------------------------------------------------ wiring
 export function render07() {
   if (!ctx?.state.project) return;
-  renderShot(); renderLayers(); renderClips();
+  renderShot(); renderLayers(); renderRegions(); renderClips();
   const lt = ctx.state.options.loudnessTarget;
   if ($('loudness-target') && document.activeElement !== $('loudness-target')) $('loudness-target').value = lt == null ? 'off' : String(lt);
   if ($('insert-layer')) $('insert-layer').disabled = ctx.busy() || !ctx.state.clips.length;
@@ -201,6 +282,8 @@ export function initDirector07(context) {
   $('clips-find').onclick = findClips;
   $('clips-make').onclick = makeClips;
   $('insert-layer').onclick = addLayer;
+  if ($('region-add')) $('region-add').onclick = addRegion;
+  wireRegionDrag();
   $('shot-audioShift').oninput = () => { const v = Number($('shot-audioShift').value); $('shot-audioShift-out').textContent = `${v > 0 ? '+' : ''}${v.toFixed(1)} s`; };
   $('shot-audioShift').onchange = () => ctx.edit([{ op: 'set', clips: selectedIds(), audioShift: Number($('shot-audioShift').value) }], t('Sound cut'));
   $('shot-punch').onclick = () => {

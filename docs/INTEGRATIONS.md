@@ -7,7 +7,7 @@ connects every app below that is on this computer — Claude Code (plugin), Code
 Cursor. Safe to run again; `node cli.mjs uninstall` removes the connections, never your projects. The sections below
 are for doing it by hand.
 
-One engine, the same 59 tools everywhere. Replace `C:\path\to\ai-edit-studio` with your folder.
+One engine, the same 68 tools everywhere. Replace `C:\path\to\ai-edit-studio` with your folder.
 
 ## Claude Code — plugin (recommended: tools + workflow skills + video-director agent)
 
@@ -48,6 +48,10 @@ Only the MCP server: `claude mcp add ai-edit-studio -- node C:\path\to\ai-edit-s
 }
 ```
 
+A client with a small context, or one that limits the number of tools? Add `"AI_EDIT_STUDIO_TOOLS": "core"` to `env` for
+the short list most edits need, or a list such as `"create,auto_edit,render,wait,check"`. Every tool still works when it
+is called by name, and `studio_schema` lists them all.
+
 ## OpenAI Codex (app, CLI and IDE extension)
 
 **Option A — one command (works with every Codex version that reads `config.toml`):**
@@ -80,7 +84,7 @@ Codex also reads this repo's `AGENTS.md` when you work inside the engine folder.
 ## OpenAI API — Responses API and Agents SDK
 
 - **Node, no dependencies:** `OPENAI_API_KEY=… node examples/openai/openai-agent.mjs --skill viral-short "Make a TikTok
-  from D:\clips\a.mp4 and b.mp4, promise: I built a game in 7 days"`. The model gets all 59 tools; calls run in the
+  from D:\clips\a.mp4 and b.mp4, promise: I built a game in 7 days"`. The model gets all 68 tools; calls run in the
   local engine; storyboards and frames go to the model as images so it can see the edit.
 - **Agents SDK (Python):** `pip install openai-agents`, then `python examples/openai/agents_sdk.py --skill long-to-shorts
   "…"` — the same MCP server over stdio.

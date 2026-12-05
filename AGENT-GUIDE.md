@@ -1,4 +1,33 @@
-# AI Edit Studio — agent- en vibe-editinterface — Director 0.9
+# AI Edit Studio — agent- en vibe-editinterface — Director 0.14
+
+> **Nieuw in 0.14 (68 tools) — kijken en herstellen met `studio_watch`.** Meet in de render zelf waar tekst en
+> ondertitels staan, hun contrast, de knoppenzones van TikTok/Reels/Shorts/Story (alleen 9:16), tekst over
+> ondertitels, tekst die te kort in beeld is, stiltes, een afgekapt einde en, met een transcript, sneden midden in een
+> woord of zin; alles van `studio_check` zit in hetzelfde antwoord. `action:"fix"` past per ronde de veilige
+> oplossingen toe als één revisie, rendert en kijkt opnieuw (een slechtere ronde wordt teruggedraaid), daarna
+> `studio_wait` en `action:"report"` (voor/na-overzicht en `undo`). Hooguit 12 teksten en 6 ondertitelregels per
+> render; de vaste `title`, `endTitle` en `label` worden niet gemeten. Zie `docs/WATCH.md`.
+>
+> **Nieuw in 0.13 (67 tools) — retakes, piep, split screen, green screen en een eindcontrole.** `studio_check`
+> (eindcontrole vóór oplevering: review + QC van de nieuwste render + platformregels → `pass`, cijfer AAA…C en
+> `issues[]` met elk een `fix`), `studio_retakes` (herhaalde takes en valse starts weg; transcript nodig, `dryRun`
+> toont de paren), `studio_censor` (`mode:"bleep"|"mute"`, ook sterretjes in ondertitels), `studio_redact` (vlak
+> vervagen, pixelen of afdekken; `x`, `y`, `w`, `h` als fracties van het beeld), `studio_scenes` (gemonteerde video
+> terug naar shots), `studio_estimate` (rendertijd, grootte en schijfruimte vooraf), `studio_convert` (GIF, WebP,
+> MP3, M4A, WAV, poster) en `studio_localize` (ondertitelregels exporteren en vertaald importeren in een kopie).
+> Lagen: `add_overlay` met `mode:"split"` + `position:"left"|"right"|"top"|"bottom"` en `key:"green"|"blue"|"#rrggbb"`.
+> Opties: `waveform`, `regions`, `bleeps`, `maskWords`. Story-sjablonen: `{{naam}}` met `variables` of `rows`.
+> Antwoorden bevatten een korte projectsamenvatting; `studio_get` geeft het hele project. Waarden buiten het bereik
+> worden geweigerd of als `warnings` gemeld. De tabellen hieronder beschrijven de eerste twintig tools; de volledige
+> lijst staat in [AGENTS.md](AGENTS.md), de [Engelse handleiding](docs/AGENT-GUIDE.en.md) en `studio_schema`.
+>
+> **Nieuw in 0.12 (59 tools) — ondertitels, hoofdstukken en CLI.** `studio_export_timeline {format:"srt"|"vtt"}`
+> volgt knippen en snelheid; `format:"chapters"` waarschuwt als YouTube de lijst zou negeren. 23,976, 29,97 en
+> 59,94 fps blijven exact in EDL, FCPXML en OTIO. `node cli.mjs studio <tool> --help` toont de argumenten.
+>
+> **Nieuw in 0.11 (59 tools) — story-documenten.** `studio_guide {topic:"story"}` geeft het formaat `aes.story/1`;
+> `studio_apply {story, dryRun:true}` controleert het en geeft het beatschema, `studio_apply {story}` bouwt het
+> project (gegenereerde scènes plus eigen beelden, getimed in beats op `music.bpm`).
 
 > **Nieuw in 0.10 (57 tools) — muziek-engine.** `studio_music` componeert lokaal een eigen nummer (stijlen `pop`,
 > `trap`, `house`, `lofi`, `synthwave`, `cinematic`; sferen `uplifting`, `emotional`, `epic`, `dark`, `chill`, `dreamy`)
