@@ -11,7 +11,7 @@ const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'aes-impo
 process.env.GAME_TRAILER_STUDIO_DATA_ROOT = root;
 process.env.GAME_TRAILER_STUDIO_ALLOW_CUSTOM_DRIVE = '1';
 process.env.GAME_TRAILER_STUDIO_SOFTWARE = '1';
-const { parseTimeline, buildFromTimeline, parseXml, pathOfUrl, framesOfTimecode } = await import('../src/timeline-import.mjs');
+const { parseTimeline, buildFromTimeline, parseXml, pathOfUrl, mediaKey, framesOfTimecode } = await import('../src/timeline-import.mjs');
 const { exportTimeline, dropFrameTimecode } = await import('../src/longform.mjs');
 const { layout, coreClips, totalDuration } = await import('../public/edit-ops.js');
 const { findFfmpegTools } = await import('../src/ffmpeg.mjs');
@@ -119,6 +119,7 @@ const XMEML = `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE xmeml>
 </video><audio><track><clipitem id="a1"><name>one.mp4</name><start>0</start><end>90</end><in>60</in><out>150</out><file id="f1"/></clipitem></track><track><clipitem id="a2"><name>song.wav</name><start>0</start><end>420</end><in>300</in><out>720</out><file id="f4"><name>song.wav</name><pathurl>file://localhost/C%3a/Footage/song.wav</pathurl><media><audio/></media></file></clipitem></track></audio></media>
 <marker><name>Beat</name><in>240</in><out>-1</out></marker></sequence></xmeml>`;
 test('Premiere / Resolve XML: edges under a transition, time remap, disabled clips, layers, music and markers', () => {
+  assert.equal(mediaKey({ file: 'D:\\My Clips\\One.mp4' }), mediaKey({ file: pathOfUrl('file:///d:/My%20Clips/One.mp4') })); assert.notEqual(mediaKey({ file: '/a/One.mp4' }), mediaKey({ file: '/a/one.mp4' }));
   assert.equal(pathOfUrl('file://localhost/C%3a/Footage/one.mp4'), 'C:/Footage/one.mp4'); assert.equal(pathOfUrl('file:///C:/a%20b.mov'), 'C:/a b.mov'); assert.equal(pathOfUrl('/plain/100%.mov'), '/plain/100%.mov');
   const t = parseTimeline(XMEML), f = 1001 / 30000, made = buildFromTimeline(t, finder([src('one.mp4'), src('two.mp4'), src('broll.mp4')]));
   assert.equal(t.format, 'xml'); const [a, b, c, d] = made.clips, near = (x, y) => assert.ok(Math.abs(x - y) < 0.01, `${x} ≠ ${y}`);

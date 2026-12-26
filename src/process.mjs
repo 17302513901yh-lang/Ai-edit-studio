@@ -15,11 +15,24 @@ const jobScope = new AsyncLocalStorage();
 export function runInJob(signal, task) { return jobScope.run({ signal }, task); }
 export function jobSignal() { return jobScope.getStore()?.signal; }
 export function jobStopped() { return new StudioError('JOB_STOPPED', 'This job was stopped.'); }
+/**
+ * End a process. On Windows also what it started: FFmpeg from Chocolatey or Scoop is a small launcher with the real
+ * FFmpeg behind it, and ending only the launcher leaves FFmpeg running, with the output file and the pipes open.
+ */
+export function killProcess(child, signal = 'SIGTERM') {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform !== 'win32') { child.kill(signal); return; }
+  const direct = () => { if (child.exitCode === null && child.signalCode === null) child.kill(); };
+  try {
+    const taskkill = spawn(`${process.env.SystemRoot || 'C:\\Windows'}\\System32\\taskkill.exe`, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    taskkill.once('error', direct); taskkill.once('close', code => { if (code !== 0) direct(); });
+  } catch { direct(); }
+}
 /** For the few places that spawn FFmpeg themselves: end the child when the job is stopped (`child.stoppedByJob`: its output is cut off, do not use it). */
 export function endWithJob(child) {
   const signal = jobSignal();
   if (!signal) return child;
-  const end = () => { child.stoppedByJob = true; if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); };
+  const end = () => { child.stoppedByJob = true; killProcess(child, 'SIGKILL'); };
   if (signal.aborted) end(); else { signal.addEventListener('abort', end, { once: true }); child.once('close', () => signal.removeEventListener('abort', end)); }
   return child;
 }
@@ -245,9 +258,9 @@ export function runProcess(executable, args, options = {}) {
 
     const stop = () => {
       if (child.exitCode !== null || child.signalCode !== null) return;
-      child.kill('SIGTERM');
+      killProcess(child);
       forceKillHandle = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+        killProcess(child, 'SIGKILL');
       }, killGraceMs);
       forceKillHandle.unref?.();
     };

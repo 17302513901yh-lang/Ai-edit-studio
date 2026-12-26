@@ -2,7 +2,7 @@
 // dynamic-programming beat tracking (after Ellis 2007). No model, no network.
 import { spawn } from 'node:child_process';
 import { findFfmpegTools } from './ffmpeg.mjs';
-import { endWithJob, jobStopped } from './process.mjs';
+import { endWithJob, jobStopped, killProcess } from './process.mjs';
 import { StudioError } from './paths.mjs';
 
 const RATE = 22050, WINDOW = 1024, HOP = 512;
@@ -12,8 +12,8 @@ export async function decodeMono(file, { tools = findFfmpegTools(), maxSeconds =
     const child = endWithJob(spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', file,
       '-t', String(maxSeconds), '-vn', '-ac', '1', '-ar', String(RATE), '-f', 'f32le', 'pipe:1'], { windowsHide: true }));
     const chunks = []; let size = 0, stderr = '';
-    const timer = setTimeout(() => { child.kill(); reject(new StudioError('BEAT_TIMEOUT', 'Music analysis took too long.')); }, 120_000);
-    child.stdout.on('data', c => { chunks.push(c); size += c.length; if (size > RATE * 4 * (maxSeconds + 5)) child.kill(); });
+    const timer = setTimeout(() => { killProcess(child); reject(new StudioError('BEAT_TIMEOUT', 'Music analysis took too long.')); }, 120_000);
+    child.stdout.on('data', c => { chunks.push(c); size += c.length; if (size > RATE * 4 * (maxSeconds + 5)) killProcess(child); });
     child.stderr.on('data', c => { stderr = (stderr + c).slice(-2000); });
     child.on('error', e => { clearTimeout(timer); reject(e); });
     child.on('close', code => {

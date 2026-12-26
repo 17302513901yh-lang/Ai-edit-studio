@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process';
 import { StudioError } from './paths.mjs';
 import { findFfmpegTools } from './ffmpeg.mjs';
-import { endWithJob, jobStopped } from './process.mjs';
+import { endWithJob, jobStopped, killProcess } from './process.mjs';
 import { interpolateKeys, framingMap } from '../public/edit-ops.js';
 
 const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
@@ -28,8 +28,8 @@ export function decodeTrackFrames(file, start, duration, { aspect = 16 / 9, fps 
     const child = endWithJob(spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-ss', start.toFixed(3), '-t', duration.toFixed(3), '-protocol_whitelist', 'file,pipe', '-threads', '2', '-i', file,
       '-an', '-vf', `fps=${rate},scale=${W}:${H}:flags=area,format=gray`, '-f', 'rawvideo', 'pipe:1'], { windowsHide: true }));
     const chunks = []; let size = 0, err = '';
-    const timer = setTimeout(() => { child.kill(); reject(new StudioError('TRACK_TIMEOUT', 'Reading the shot took too long.')); }, 5 * 60_000);
-    child.stdout.on('data', c => { chunks.push(c); size += c.length; if (size > maxBytes * 1.2) child.kill(); });
+    const timer = setTimeout(() => { killProcess(child); reject(new StudioError('TRACK_TIMEOUT', 'Reading the shot took too long.')); }, 5 * 60_000);
+    child.stdout.on('data', c => { chunks.push(c); size += c.length; if (size > maxBytes * 1.2) killProcess(child); });
     child.stderr.on('data', c => { err = (err + c).slice(-1500); });
     child.on('error', e => { clearTimeout(timer); reject(e); });
     child.on('close', () => {

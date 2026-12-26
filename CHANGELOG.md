@@ -26,6 +26,8 @@ Fixes:
 - **Exports of shots with another speed.** OTIO made the timeline too long and lost the speed; FCPXML pointed at the wrong
   part of the footage. If you handed over an edit with speed changes, export it again.
 - FCPXML with markers was not valid, and FCPXML had no dissolves or layers. It is now checked against Apple's DTD.
+- On Windows, a time-out could leave FFmpeg running in the background when FFmpeg came from Chocolatey or Scoop. The whole
+  process is ended now.
 - `studio_render_range` showed hidden areas and played sound effects at the wrong moment.
 - Enter in the shot form of the editor reloaded the page.
 

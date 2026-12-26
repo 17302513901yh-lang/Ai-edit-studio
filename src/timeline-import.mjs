@@ -51,7 +51,8 @@ export function pathOfUrl(value) {
   return /^\/[a-z](:|\|)\//i.test(v) ? v.slice(1).replace('|', ':') : v;
 }
 export const baseName = file => String(file).split(/[\\/]/).at(-1);
-export const mediaKey = m => m.file || `name:${m.name}`;
+/** One key per file. Windows writes the same file as C:\a\b.mp4 and, in a timeline, as file:///c:/a/b.mp4. */
+export const mediaKey = m => !m.file ? `name:${m.name}` : /^([a-z]:[\\/]|\\\\)/i.test(m.file) ? m.file.replaceAll('/', '\\').toLowerCase() : m.file;
 
 // ---------------------------------------------------------------- neutral timeline
 //

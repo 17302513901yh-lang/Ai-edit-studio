@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { endWithJob, jobStopped } from './process.mjs';
+import { endWithJob, jobStopped, killProcess } from './process.mjs';
 import { StudioError } from './paths.mjs';
 import { findFfmpegTools } from './ffmpeg.mjs';
 import { captionDrawStyle, textDrawStyle, captionWrapMax, textWrapMax, wrapLines, filterPath, filterColors } from './render.mjs';
@@ -123,7 +123,7 @@ export function audioEnvelope(file, { tools = findFfmpegTools(), maxSeconds = 15
   return new Promise((resolve, reject) => {
     const child = endWithJob(spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', file, '-t', String(maxSeconds), '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true }));
     const db = []; let rest = Buffer.alloc(0), sum = 0, n = 0, err = '';
-    const timer = setTimeout(() => { child.kill(); reject(new StudioError('WATCH_TIMEOUT', 'Listening to the render took too long.')); }, 10 * 60_000);
+    const timer = setTimeout(() => { killProcess(child); reject(new StudioError('WATCH_TIMEOUT', 'Listening to the render took too long.')); }, 10 * 60_000);
     child.stdout.on('data', chunk => {
       const data = rest.length ? Buffer.concat([rest, chunk]) : chunk;
       const even = data.length - (data.length % 2);
@@ -275,8 +275,8 @@ function capture(tools, args, { maxBytes, timeoutMs = 60_000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = endWithJob(spawn(tools.ffmpeg, args, { windowsHide: true }));
     const chunks = []; let size = 0, err = '';
-    const timer = setTimeout(() => { child.kill(); reject(new StudioError('WATCH_TIMEOUT', 'Reading a frame took too long.')); }, timeoutMs);
-    child.stdout.on('data', c => { chunks.push(c); size += c.length; if (size > maxBytes) child.kill(); });
+    const timer = setTimeout(() => { killProcess(child); reject(new StudioError('WATCH_TIMEOUT', 'Reading a frame took too long.')); }, timeoutMs);
+    child.stdout.on('data', c => { chunks.push(c); size += c.length; if (size > maxBytes) killProcess(child); });
     child.stderr.on('data', c => { err = (err + c).slice(-1500); });
     child.on('error', e => { clearTimeout(timer); reject(e); });
     child.on('close', () => {
