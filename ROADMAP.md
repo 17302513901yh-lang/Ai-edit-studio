@@ -3,22 +3,20 @@
 What exists, what is partly there and what is next. It is written so that the next person or agent can start without
 asking. Why these priorities: [COMPETITION.md](COMPETITION.md). Measurements: [BENCHMARKS.md](BENCHMARKS.md).
 
-**✅ works and is tested · 🟡 works, with the gap named · ❌ not built.** ★ = new in 0.15
+**✅ works and is tested · 🟡 works, with the gap named · ❌ not built.** ★ = new in 0.15 or 0.16
 
 ## Next, in this order
 
-1. **Check every text.** `studio_watch` skips the first title, end title and label, and measures at most 12 texts and 6
-   caption cues. Measure all, and report coverage ("31 of 31 texts"). Start in `src/watch.mjs`.
-2. **Explain the edit.** One answer with, per cut: time, source range, why it is there and the measurement behind it.
-   The planner knows the reasons but does not store them. Start in `src/studio.mjs` (plan, auto-edit) and show it in
-   the Check tab.
-3. **Variants that really differ.** Auto-edit variants differ in opening. Vary structure and pace too, and compare them
-   in one table of measurements next to the picture. Extend `studio_auto_edit` and `studio_compare`; no new tool.
-4. **HUD layout for vertical gameplay.** Two areas of one source stacked in 9:16. The tracks of 0.15 can feed it.
-5. **Measure on Windows with an NVIDIA card**: `node tools/benchmark.mjs --out rtx5080.json`, then decide where
+1. **Measure on Windows with an NVIDIA card**: `node tools/benchmark.mjs --out rtx5080.json`, then decide where
    hardware decoding pays off. Needs that PC.
-6. **Search the picture.** Needs a local vision model as an optional install, like whisper.cpp now. Check licence,
+2. **Learn from choices, locally.** Keep which version, shot or fix the user kept or rejected, show it, and let it be
+   changed or deleted. The reasons of 0.16 (`project.reasons`) and merges are the raw material. Off by default.
+3. **Echo removal.** FFmpeg has no good filter for it. A small local model could do it as an optional install; check
+   licence and quality on real rooms first.
+4. **Search the picture.** Needs a local vision model as an optional install, like whisper.cpp now. Check licence,
    size and speed on a normal PC first. Without it, no claim of "understanding" the picture.
+5. **Nested timelines and free keyframes.** Large: it touches the edit model, the renderer, the history and every tool.
+   Write the model down first.
 
 Open issues for contributors are on [GitHub](https://github.com/laaielichter/Ai-edit-studio/issues). Do not take an
 issue that somebody claimed.
@@ -31,10 +29,10 @@ issue that somebody claimed.
 | 2 | Semantic video search | 🟡 | `studio_search`: speech, labels, markers, loud and busy moments. No objects or people |
 | 3 | Narrative | 🟡 | Hook, sections, ends mid-sentence. No detection of missing context |
 | 4 | Cinematic editing | 🟡 | Shot choice, rhythm, zooms. No composition or eyeline |
-| 5 | Several versions | 🟡 | Variants with other openings, `studio_compare`. See next, 3 |
+| 5 | Several versions | ✅★ | Other order, pace or opening, only when they differ; one table of measurements; merge to take one over |
 | 6 | Continuity | 🟡 | Jump cuts and colour matching. No breaks in movement direction |
 | 7 | Subject tracking | ✅★ | `studio_track_subject`: area or crop follows. 🟡 no masks in shape, no correcting of single keyframes |
-| 8 | Reframing | 🟡★ | Follows motion, or the subject you point at. No HUD layout |
+| 8 | Reframing | ✅★ | Follows motion or the subject you point at; face cam, map or score on top (`insets`). 🟡 you point at the HUD, it is not found by itself |
 | 9 | B-roll | 🟡 | By file name and calm stretches. Not by picture |
 | 10 | Colour | 🟡 | Matching, LUTs, white balance. No scopes, no skin tones |
 | 11 | Sound repair | 🟡 | Noise, hum, clicks, clipping, levels. No echo removal |
@@ -43,7 +41,7 @@ issue that somebody claimed.
 | 14 | Long to shorts | ✅ | `studio_find_clips`, sentence-aligned |
 | 15 | Multicam | 🟡 | Sync by sound, picture follows the speaker. No reaction shots |
 | 16 | Motion graphics | ✅ | Story scenes, titles, callouts, templates with variables |
-| 17 | Render inspection | 🟡 | `studio_watch`. See next, 1 |
+| 17 | Render inspection | ✅★ | `studio_watch`: every text, the fixed titles, up to 60 captions, with the coverage |
 | 18 | Repair | ✅ | `studio_watch {action:"fix"}`, takes back what makes it worse |
 | 19 | Editing memory | ❌ | Named styles only. Nothing is learned from rejected edits |
 | 20 | Versions | ✅★ | Revisions, diff, restore, copies, merge. 🟡 no visual diff in one step |
@@ -56,7 +54,7 @@ issue that somebody claimed.
 ## Agent tools
 
 A new tool costs every agent context, so a wish is first added to an existing tool. The complete list must stay under
-90,000 bytes (`test/pro.test.mjs`); 0.15 is at 89,247, so **the next tool needs shorter descriptions elsewhere**.
+90,000 bytes (`test/pro.test.mjs`); 0.16 is at about 89,900, so **the next tool needs shorter descriptions elsewhere**.
 
 | Wish | Where it is |
 | --- | --- |
@@ -65,8 +63,8 @@ A new tool costs every agent context, so a wish is first added to an existing to
 | analyze_story | 🟡 `studio_review` |
 | plan_storyboard | ✅ `studio_plan`, `studio_storyboard`, `studio_apply {dryRun:true}` |
 | direct_edit | ✅ `studio_auto_edit` |
-| generate_variants, compare_variants | 🟡 `studio_auto_edit {variants}`, `studio_compare` |
-| explain_edit | ❌ next, 2 |
+| generate_variants, compare_variants | ✅★ `studio_auto_edit {variants}`, `studio_compare` |
+| explain_edit | ✅★ `studio_timeline {explain:true}` |
 | predict_edit_impact | ✅ `studio_edit {dryRun:true}`, `studio_estimate` |
 | track_subject | ✅★ `studio_track_subject` |
 | detect_continuity_errors | 🟡 `studio_review` |
@@ -75,7 +73,7 @@ A new tool costs every agent context, so a wish is first added to an existing to
 | find_broll | 🟡 `studio_auto_broll {dryRun}` |
 | analyze_gameplay | 🟡 `studio_highlights` |
 | optimize_pacing | ✅ `studio_fit_duration`, `studio_silence`, `studio_beats` |
-| inspect_full_render | 🟡 `studio_watch`, `studio_check` |
+| inspect_full_render | ✅★ `studio_watch`, `studio_check` |
 | repair_pipeline | ✅ `studio_watch {action:"fix"}` |
 | visual_diff | 🟡 `studio_diff` (text), `studio_compare` (video) |
 | branch_project | ✅ `studio_duplicate` |
@@ -89,8 +87,8 @@ A new tool costs every agent context, so a wish is first added to an existing to
 | System | Status | |
 | --- | --- | --- |
 | Self-critic director | ✅ | `studio_watch`: measurements, not taste |
-| Editing tournament | 🟡 | The parts exist; no ranking on one list of criteria |
-| Evidence-based editing | ❌ | next, 2 |
+| Editing tournament | 🟡★ | Versions on one list of measurements, best value per row. Human choices are not remembered |
+| Evidence-based editing | ✅★ | Per shot: author, rule, measurements |
 | Recovery | ✅★ | Tested by killing the server during a render |
 | Intent preservation | 🟡★ | Protected shots, merging without silent loss. Written instructions are not checked |
 

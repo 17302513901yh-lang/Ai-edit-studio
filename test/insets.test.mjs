@@ -50,6 +50,10 @@ test('insets: drawn in vertical renders only, follow mirroring and speed, and ke
   const hidden = await render('vertical'); assert.deepEqual([colour(hidden, 1, 0.25, 0.1), colour(hidden, 1, 0.75, 0.1)], ['red', 'black']);
   saved = await studio.editProject(p.id, { revision: saved.revision, operations: [{ op: 'set_options', options: { regions: [], tracks: [{ id: 't1', sourceIndex: 0, mode: 'box', color: '#000000', pad: 0, keys: [[0, 0.875, 0, 0.125, 0.25], [2, 0.875, 0, 0.125, 0.25]] }] } }] }).then(r => r.project);
   const followed = await render('vertical'); assert.deepEqual([colour(followed, 1, 0.25, 0.1), colour(followed, 1, 0.75, 0.1)], ['red', 'black']);
+  // a long edit is rendered in segments: the area belongs to its time in the whole edit, not in the segment
+  const parts = Array.from({ length: 6 }, (_, i) => ({ ...base, id: `s${i}`, start: i, end: i + 1 }));
+  saved = await studio.editProject(p.id, { revision: saved.revision, operations: [{ op: 'replace', clips: parts }, { op: 'set_options', options: { tracks: [], regions: [{ x: 0.87, y: 0, w: 0.13, h: 0.26, mode: 'box', start: 4, end: 5 }], segmentedRender: 'on' } }] }).then(r => r.project);
+  const long = await render('vertical'); assert.deepEqual([3.5, 4.5, 5.5].map(t => colour(long, t, 0.75, 0.1)), ['green', 'black', 'green']);
 });
 
 test.after(() => fs.rm(root, { recursive: true, force: true }).catch(() => {}));

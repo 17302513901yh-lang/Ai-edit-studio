@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/site/assets/icon.png" alt="AI Edit Studio icon" width="96" height="96"></p>
 
-# AI Edit Studio — Director 0.15
+# AI Edit Studio — Director 0.16
 <p align="center"><b>Your footage. Your story. Your studio.</b><br>A local-first video editor for creators and their AI agents.</p>
 <p align="center"><a href="https://laaielichter.github.io/Ai-edit-studio/">Project website</a> · <a href="#install-and-start-windows-beta">Get started</a> · <a href="docs/INTEGRATIONS.md">Connect your agent</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
 
@@ -19,6 +19,16 @@ leaves your machine; originals are only read.
 [docs/README.nl.md](docs/README.nl.md). Hindi quick start: [docs/README.hi.md](docs/README.hi.md).*
 
 ## What it does
+
+**New in 0.16 — evidence**
+
+- **Why is this shot here?** — for every shot: who made it, the rule that picked it, and what was measured. In the Shot tab,
+  or `studio_timeline {explain:true}`. What is not known is left out, not made up.
+- **Versions that really differ** — auto-edit can make up to two more versions with another order, pace or opening, measured
+  side by side in one table. Merge the one you like into your edit.
+- **On top in 9:16** — show a face cam, map or score again above or below the vertical crop. Hidden areas stay hidden there.
+- **Every text is checked** — `studio_watch` now measures all texts, the opening and end title, the label and up to 60
+  captions, and says how much of the screen text it covered.
 
 **New in 0.15 — in control**
 
@@ -59,8 +69,7 @@ leaves your machine; originals are only read.
   text or layer, or another shot of the same footage depends on are creative: applied only with `apply:"all"`.
 - **In the editor and the terminal** — the Check tab has **Watch the render** (*Watch the last render* with a *Go to*
   and a fix button per issue, and *Watch and fix*); `node cli.mjs studio watch --action fix --wait` follows the loop.
-- **Limits** — measurements, not taste. Up to 12 texts and 6 caption cues per render; the fixed opening title, end
-  title and label are not measured; Shorts and Stories use a generic centred safe box, not the apps' own buttons.
+- **Limits** — measurements, not taste. Up to 60 captions per render, spread evenly; Shorts and Stories use a generic centred safe box, not the apps' own buttons.
   Guide: [docs/WATCH.md](docs/WATCH.md).
 
 **New in 0.13 — retakes, censor, split screen, green screen and a ship gate**

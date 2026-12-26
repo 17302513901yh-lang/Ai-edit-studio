@@ -5,11 +5,20 @@ opslagpaden, `GAME_TRAILER_STUDIO_*`-instellingen en `Start-Game-Trailer-Studio.
 blijven ongewijzigd werken. CLI en agents accepteren ook een nog draaiende server
 met de oude naam. De GitHub-repository is niet hernoemd.
 
-## Director 0.15 — zelf de baas
+## Director 0.16 — bewijs
 
 De nieuwste versie: 71 tools voor agents (MCP, HTTP/OpenAPI, CLI) en dezelfde functies in de editor. Alles tussen 0.4.1
 en 0.12 (Director-modus, monteren via tekst, geanimeerde ondertitels, lange montages, muziek-engine, story-documenten)
 staat in de Engelse [README](../README.md) en de [changelog](../CHANGELOG.md).
+
+- **Waarom staat dit shot hier?** Per shot: wie het maakte, welke regel het koos en wat er gemeten is. Op het tabblad Shot.
+- **Versies die echt verschillen:** auto-edit maakt op verzoek hooguit twee andere versies (volgorde, tempo of opening),
+  naast elkaar gemeten in één tabel. De versie die je bevalt voeg je samen met je montage.
+- **Bovenop in 9:16:** toon een facecam, kaart of score nog eens boven of onder de verticale uitsnede. Wat verborgen is
+  blijft ook daar verborgen.
+- **Elke tekst wordt gecontroleerd:** ook de openingstitel, de eindtitel en het label, en tot 60 ondertitels.
+
+## Director 0.15 — zelf de baas
 
 - **Stoppen en verdergaan** (`studio_queue`): stop een render op elk moment en ga later verder, ook na een crash. Wat klaar
   is blijft bewaard en je ziet hoe lang het nog duurt.
@@ -49,8 +58,7 @@ staat in de Engelse [README](../README.md) en de [changelog](../CHANGELOG.md).
 - **In de editor en de terminal:** het tabblad Check heeft **Bekijk de render** (*Bekijk de laatste render*, met per
   probleem *Ga naar* en een herstelknop, en *Bekijk en herstel*); `node cli.mjs studio watch --action fix --wait`
   volgt de ronde.
-- **Grenzen:** metingen, geen smaak. Hooguit 12 teksten en 6 ondertitelregels per render; de vaste openingstitel,
-  eindtitel en het label worden niet gemeten; voor Shorts en Stories geldt een algemeen veilig vlak in het midden, niet
+- **Grenzen:** metingen, geen smaak. Hooguit 60 ondertitelregels per render, gelijk verdeeld; voor Shorts en Stories geldt een algemeen veilig vlak in het midden, niet
   de echte knoppen van de app. Handleiding (Engels): [WATCH.md](WATCH.md).
 
 ## Director 0.13 — retakes, piep, split screen, green screen en een eindcontrole

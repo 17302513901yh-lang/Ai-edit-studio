@@ -1,5 +1,11 @@
-# AI Edit Studio — agent- en vibe-editinterface — Director 0.15
+# AI Edit Studio — agent- en vibe-editinterface — Director 0.16
 
+> **Nieuw in 0.16 — bewijs.** `studio_timeline {explain:true}` geeft per shot `why`: wie het maakte, welke regel het koos en
+> wat er gemeten is (wat ontbreekt is niet bekend: zeg dat dan). `studio_auto_edit {variants:true}` maakt hooguit twee
+> versies met een andere volgorde, ander tempo of andere opening, met dezelfde metingen in `autoEdit.comparison`; de
+> gebruiker kiest, daarna `studio_merge_edits {from, prefer:"theirs"}`. `options.insets` toont een facecam, kaart of score
+> bovenop de verticale uitsnede. `studio_watch` meet nu alle teksten, de titels en het label, en `watched.coverage`.
+>
 > **Nieuw in 0.15 (71 tools) — zelf de baas.** `studio_queue {action:"stop"|"resume"}` stopt een taak en gaat later verder,
 > ook na een crash; alleen wat ontbreekt wordt gerenderd. `studio_import_timeline` opent OTIO, FCPXML, XML (Premiere, Resolve)
 > en EDL en meldt wat niet meekwam: vertel dat aan de gebruiker. `studio_track_subject` laat een blur, blok of uitsnede met
@@ -12,8 +18,8 @@
 > ondertitels, tekst die te kort in beeld is, stiltes, een afgekapt einde en, met een transcript, sneden midden in een
 > woord of zin; alles van `studio_check` zit in hetzelfde antwoord. `action:"fix"` past per ronde de veilige
 > oplossingen toe als één revisie, rendert en kijkt opnieuw (een slechtere ronde wordt teruggedraaid), daarna
-> `studio_wait` en `action:"report"` (voor/na-overzicht en `undo`). Hooguit 12 teksten en 6 ondertitelregels per
-> render; de vaste `title`, `endTitle` en `label` worden niet gemeten. Zie `docs/WATCH.md`.
+> `studio_wait` en `action:"report"` (voor/na-overzicht en `undo`). Sinds 0.16: alle teksten en titels en
+> tot 60 ondertitelregels per render. Zie `docs/WATCH.md`.
 >
 > **Nieuw in 0.13 (67 tools) — retakes, piep, split screen, green screen en een eindcontrole.** `studio_check`
 > (eindcontrole vóór oplevering: review + QC van de nieuwste render + platformregels → `pass`, cijfer AAA…C en
