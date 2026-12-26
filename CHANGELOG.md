@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.15.0 — in control: stop, resume, protect, merge, track, and move between editors (71 tools)
+
+- **Stop and resume** (`studio_queue {action:"stop"|"resume"}`, buttons in the editor). A running analysis or render ends
+  within seconds. Resume continues after a stop, a crash or a failure: finished files are kept, encoded segments are
+  used again and only the formats that are missing are rendered. Jobs show the time that is left.
+- **Open an edit from another editor** (`studio_import_timeline`): OTIO, FCPXML, Final Cut Pro XML (Premiere, Resolve) and
+  EDL. As a new project, or as a new revision of the project it came from. Cuts, speeds, dissolves, volume, layers, titles,
+  markers and music come along, and everything that was skipped or changed is listed.
+- **Follow a subject** (`studio_track_subject`): point at a face, licence plate or car once. A blur, pixelation or box moves
+  along with it, or a vertical crop keeps it in the picture. The path is stored on the footage, so it stays right after
+  cuts, speed changes and in every format. It reports how sure it is and where it lost the subject. It compares
+  pictures and recognises nobody, so watch the result when privacy depends on it.
+- **Protected shots** (key **P**, or `locked:true`): no tool cuts, trims, re-times, moves or removes a protected shot.
+- **Merge a copy** (`studio_merge_edits`): bring the changes of a duplicate back. What both sides changed differently is a
+  conflict with a name; nothing is saved until you choose.
+- **A benchmark you can repeat** (`tools/benchmark.mjs`, results in [BENCHMARKS.md](https://github.com/laaielichter/Ai-edit-studio/blob/main/BENCHMARKS.md)), the research behind
+  this release ([COMPETITION.md](https://github.com/laaielichter/Ai-edit-studio/blob/main/COMPETITION.md)) and a [roadmap](https://github.com/laaielichter/Ai-edit-studio/blob/main/ROADMAP.md).
+
+Fixes:
+
+- **Cuts that landed one frame late.** Times are stored in milliseconds, and for a third of all frame positions at 30 fps
+  FFmpeg skipped the frame that was asked for. In a test with 200 cuts, 0 of 6197 frames are wrong now. Renders,
+  frames, storyboards and thumbnails all use the correction. Render again if a cut has to be exact.
+- **Exports of shots with another speed.** OTIO made the timeline too long and lost the speed; FCPXML pointed at the wrong
+  part of the footage. If you handed over an edit with speed changes, export it again.
+- FCPXML with markers was not valid, and FCPXML had no dissolves or layers. It is now checked against Apple's DTD.
+- `studio_render_range` showed hidden areas and played sound effects at the wrong moment.
+- Enter in the shot form of the editor reloaded the page.
+
 ## 0.14.3 — story tutorial
 
 - **A story tutorial with three ready-to-run sample stories** (`docs/STORY.md`, `examples/stories/`): from the dry run to the finished MP4. Thanks to @Daiyuanranfeng! (#107, #194)

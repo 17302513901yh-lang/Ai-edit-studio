@@ -1,5 +1,12 @@
-# AI Edit Studio — agent- en vibe-editinterface — Director 0.14
+# AI Edit Studio — agent- en vibe-editinterface — Director 0.15
 
+> **Nieuw in 0.15 (71 tools) — zelf de baas.** `studio_queue {action:"stop"|"resume"}` stopt een taak en gaat later verder,
+> ook na een crash; alleen wat ontbreekt wordt gerenderd. `studio_import_timeline` opent OTIO, FCPXML, XML (Premiere, Resolve)
+> en EDL en meldt wat niet meekwam: vertel dat aan de gebruiker. `studio_track_subject` laat een blur, blok of uitsnede met
+> een aangewezen onderwerp meebewegen (vergelijkt beeld, herkent niemand: controleer het resultaat). `locked:true` beschermt
+> een shot tegen elke tool (`SHOT_PROTECTED`). `studio_merge_edits` voegt een kopie van `studio_duplicate` weer samen;
+> conflicten worden benoemd en er wordt niets opgeslagen tot er gekozen is. Zie [AGENTS.md](AGENTS.md).
+>
 > **Nieuw in 0.14 (68 tools) — kijken en herstellen met `studio_watch`.** Meet in de render zelf waar tekst en
 > ondertitels staan, hun contrast, de knoppenzones van TikTok/Reels/Shorts/Story (alleen 9:16), tekst over
 > ondertitels, tekst die te kort in beeld is, stiltes, een afgekapt einde en, met een transcript, sneden midden in een

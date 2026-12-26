@@ -13,7 +13,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export const RELEASE_FILES = [
   'cli.mjs', 'mcp.mjs', 'server.mjs', 'package.json',
-  'LICENSE', 'INSTALL.md', 'SUPPORT.md', 'README.md', 'AGENTS.md', 'AGENT-GUIDE.md', 'CHANGELOG.md', 'TROUBLESHOOTING.md', 'PRIVACY.md', 'THIRD-PARTY-NOTICES.md',
+  'LICENSE', 'INSTALL.md', 'SUPPORT.md', 'README.md', 'AGENTS.md', 'AGENT-GUIDE.md', 'CHANGELOG.md', 'ROADMAP.md', 'BENCHMARKS.md', 'COMPETITION.md', 'TROUBLESHOOTING.md', 'PRIVACY.md', 'THIRD-PARTY-NOTICES.md',
   'Install-AI-Edit-Studio.cmd', 'install.ps1', 'install.sh', 'start.sh',
   'Start-AI-Edit-Studio.cmd', 'Start-Game-Trailer-Studio.cmd', 'Start-Game-Trailer-Studio.ps1', 'Start-Game-Trailer-Studio.vbs',
   'docs/INTEGRATIONS.md', 'docs/README.nl.md',
