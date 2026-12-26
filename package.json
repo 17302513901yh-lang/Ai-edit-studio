@@ -1,9 +1,9 @@
 {
   "name": "ai-edit-studio",
-  "version": "0.14.3",
+  "version": "0.15.0",
   "mcpName": "io.github.laaielichter/ai-edit-studio",
   "type": "module",
-  "description": "Local-first video editor for AI agents and creators: 68 MCP tools for auto-edit, shorts, captions, music and QC. Footage never leaves your computer.",
+  "description": "Local-first video editor for AI agents and creators: 71 MCP tools for auto-edit, shorts, captions, music and QC. Footage never leaves your computer.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -49,6 +49,9 @@
     "AGENTS.md",
     "AGENT-GUIDE.md",
     "CHANGELOG.md",
+    "ROADMAP.md",
+    "BENCHMARKS.md",
+    "COMPETITION.md",
     "TROUBLESHOOTING.md",
     "PRIVACY.md",
     "THIRD-PARTY-NOTICES.md",

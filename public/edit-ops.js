@@ -8,7 +8,7 @@
 // second — the two limits are equal today by that argument, not by accident.
 export const LIMITS = Object.freeze({ clips: 200, editSeconds: 1200, captions: 1200, sources: 24, sourceSeconds: 7200, minSource: 0.5, minTimeline: 0.25, texts: 100, markers: 100, overlays: 50 });
 export const CLIP_FIELDS = Object.freeze(['id', 'sourceIndex', 'start', 'end', 'speed', 'gain', 'framing', 'zoom', 'zoomEnd', 'focusX', 'focusY', 'focusXEnd', 'focusYEnd', 'mirror', 'label', 'audioShift',
-  'transition', 'transitionSeconds', 'brightness', 'contrast', 'saturation', 'temperature', 'sharpen', 'denoise', 'stabilize']);
+  'transition', 'transitionSeconds', 'brightness', 'contrast', 'saturation', 'temperature', 'sharpen', 'denoise', 'stabilize', 'locked', 'follow']);
 /** Transition INTO a clip from the previous one. Keys are FFmpeg xfade names (plus cut). */
 export const TRANSITIONS = Object.freeze({
   cut: 'Cut', fade: 'Dissolve', fadeblack: 'Dip to black', fadewhite: 'Dip to white',
@@ -132,10 +132,12 @@ export function coreClip(clip) {
   if (row.zoomEnd !== undefined && row.zoomEnd === (row.zoom ?? 1)) delete row.zoomEnd;
   if (row.focusXEnd !== undefined && row.focusXEnd === (row.focusX ?? 0.5)) delete row.focusXEnd;
   if (row.focusYEnd !== undefined && row.focusYEnd === (row.focusY ?? 0.5)) delete row.focusYEnd;
-  if (row.framing === 'fit' || !row.framing) { delete row.framing; delete row.zoomEnd; delete row.focusXEnd; delete row.focusYEnd; if (row.zoom === 1) delete row.zoom; if (row.focusX === 0.5) delete row.focusX; if (row.focusY === 0.5) delete row.focusY; }
+  if (!row.follow) delete row.follow;
+  if (row.framing === 'fit' || !row.framing) { delete row.framing; delete row.follow; delete row.zoomEnd; delete row.focusXEnd; delete row.focusYEnd; if (row.zoom === 1) delete row.zoom; if (row.focusX === 0.5) delete row.focusX; if (row.focusY === 0.5) delete row.focusY; }
   if (row.mirror === false) delete row.mirror;
   if (!row.audioShift) delete row.audioShift;
   if (!row.stabilize) delete row.stabilize;
+  if (row.locked !== true) delete row.locked;
   return row;
 }
 export function coreClips(clips = []) { return clips.map(coreClip); }
@@ -266,6 +268,8 @@ const SETTABLE = {
   temperature: v => num(v, 'temperature', -1, 1), sharpen: v => num(v, 'sharpen', 0, 1),
   denoise: v => { if (typeof v !== 'boolean') throw new EditError('denoise: true/false.'); return v; },
   stabilize: v => num(v, 'stabilize', 0, 1),
+  locked: v => { if (typeof v !== 'boolean') throw new EditError('locked: true/false.'); return v; },
+  follow: v => { if (v !== null && v !== '' && !/^[a-z0-9]{1,24}$/.test(String(v))) throw new EditError('follow: the id of a track, or "" to stop following.'); return v || ''; },
 };
 function applyProps(clip, props) {
   const next = { ...clip };
@@ -275,7 +279,10 @@ function applyProps(clip, props) {
   }
   if ((props.zoom !== undefined && next.zoom > 1) || (props.zoomEnd !== undefined && next.zoomEnd > 1)) next.framing = 'fill';
   if (props.focusXEnd !== undefined || props.focusYEnd !== undefined) next.framing = 'fill';
-  if (props.framing === 'fit') { next.zoom = 1; delete next.zoomEnd; delete next.focusXEnd; delete next.focusYEnd; }
+  // A crop follows either a tracked subject or a focus point set by hand; the last choice wins.
+  if (props.follow) next.framing = 'fill';
+  else if (['focusX', 'focusY', 'focusXEnd', 'focusYEnd'].some(k => props[k] !== undefined) || props.follow === '') delete next.follow;
+  if (props.framing === 'fit') { delete next.follow; next.zoom = 1; delete next.zoomEnd; delete next.focusXEnd; delete next.focusYEnd; }
   if (next.zoomEnd !== undefined && next.zoomEnd === (next.zoom ?? 1)) delete next.zoomEnd;
   if (next.focusXEnd !== undefined && next.focusXEnd === (next.focusX ?? 0.5)) delete next.focusXEnd;
   if (next.focusYEnd !== undefined && next.focusYEnd === (next.focusY ?? 0.5)) delete next.focusYEnd;
@@ -283,6 +290,7 @@ function applyProps(clip, props) {
   for (const [k, d] of Object.entries(COLOR_DEFAULTS)) if (next[k] === d) delete next[k];
   if (next.audioShift === 0) delete next.audioShift;
   if (next.stabilize === 0) delete next.stabilize;
+  if (next.locked === false) delete next.locked;
   return next;
 }
 
@@ -294,6 +302,7 @@ export function beatSync(clips, beats, { every = 1, maxShift = 0.35, sources, pr
   let moved = 0, total = 0;
   const lastCut = protectLast ? rows.length - 1 : rows.length; // the final clip end is left alone when protected
   for (let i = 0; i < lastCut; i++) {
+    if (rows[i].locked) continue; // a protected shot keeps its length
     const at = layout(rows)[i];
     const cut = at.visibleEnd;
     const speed = rows[i].speed || 1;
@@ -379,7 +388,7 @@ export function applyOperation(state, operation, context = {}) {
       const smooth = operation.smooth === true;
       const next = [];
       for (const c of clips) {
-        if (c.sourceIndex !== sourceIndex) { next.push(c); continue; }
+        if (c.sourceIndex !== sourceIndex || c.locked) { next.push(c); continue; }
         const pieces = subtractRanges(c.start, c.end, ranges).filter(([a, b]) => b - a >= minPiece - EPS);
         pieces.forEach(([a, b], k) => {
           if (k === 0) next.push({ ...c, start: round(a), end: round(b) });
@@ -399,7 +408,7 @@ export function applyOperation(state, operation, context = {}) {
       const ranges = mergeRanges(operation.ranges.map((r, i) => ({ start: num(r?.start, `ranges[${i}].start`, 0), end: num(r?.end, `ranges[${i}].end`, 0) })));
       const next = [];
       for (const c of clips) {
-        if (c.sourceIndex !== sourceIndex) { next.push(c); continue; }
+        if (c.sourceIndex !== sourceIndex || c.locked) { next.push(c); continue; }
         // Ranges inside the shot that leave every piece at least the minimum length (others are left alone).
         const cuts = [];
         for (const r of ranges) {
@@ -484,7 +493,7 @@ export function applyOperation(state, operation, context = {}) {
       const refs = operation.clip === 'all' || operation.clips === 'all' ? 'all' : operation.clips ?? (operation.clip === undefined ? null : [operation.clip]);
       if (refs === null) throw new EditError("set: provide clip, clips or clip: 'all'.");
       const { op: _op, clip: _c, clips: _cs, ...props } = operation;
-      if (!Object.keys(props).some(k => SETTABLE[k])) throw new EditError('set: no property to change (speed, gain, framing, zoom, focusX, focusY, mirror, label).');
+      if (!Object.keys(props).some(k => SETTABLE[k])) throw new EditError('set: no property to change (speed, gain, framing, zoom, focusX, focusY, mirror, label, locked, …).');
       const targets = refs === 'all' ? clips.map((_, i) => i) : refs.map(at);
       for (const i of targets) clips[i] = applyProps(clips[i], props);
       break;
@@ -554,7 +563,7 @@ export function applyOperation(state, operation, context = {}) {
       const rows = layout(clips), next = [];
       for (const r of rows) {
         const c = clips[r.index];
-        if (!ids.has(c.id)) { next.push(c); continue; }
+        if (!ids.has(c.id) || c.locked) { next.push(c); continue; }
         const s = r.speed || 1, cuts = [];
         const marks = times ? times.filter(t => t > r.timelineStart && t < r.timelineEnd) : every ? Array.from({ length: Math.floor(r.duration / every) }, (_, k) => r.timelineStart + (k + 1) * every) : beats.filter((b, k) => k % Math.max(1, operation.every ?? 2) === 0);
         for (const t of marks) { const src = r.start + (t - r.timelineStart) * s; if (src - (cuts.at(-1) ?? r.start) >= Math.max(LIMITS.minSource, 0.8) && r.end - src >= Math.max(LIMITS.minSource, 0.8)) cuts.push(round(src)); }
@@ -645,14 +654,88 @@ export function subtractRanges(start, end, ranges) {
   return pieces;
 }
 
+/**
+ * Protected shots (`locked: true`): the shots a person decided on. Their footage, length, speed and order among
+ * themselves survive every edit, also the automatic ones; look, framing and sound stay free. Returns what a
+ * change would break: [{ id, label, reason }].
+ */
+export function brokenProtection(before = [], after = [], released = new Set()) {
+  const kept = before.filter(c => c.locked && !released.has(c.id)), now = new Map(after.map((c, i) => [c.id, { ...c, i }])), broken = [];
+  let last = -1, lastId = null;
+  for (const c of kept) {
+    const n = now.get(c.id), name = { id: c.id, label: c.label || undefined };
+    if (!n) { broken.push({ ...name, reason: 'removed' }); continue; }
+    if (n.sourceIndex !== c.sourceIndex || Math.abs(n.start - c.start) > EPS || Math.abs(n.end - c.end) > EPS) broken.push({ ...name, reason: 'other footage or length' });
+    else if (Math.abs((n.speed || 1) - (c.speed || 1)) > EPS) broken.push({ ...name, reason: 'other speed' });
+    else if (n.i < last) broken.push({ ...name, reason: `moved before ${lastId}` });
+    if (n.i > last) { last = n.i; lastId = c.id; }
+  }
+  return broken;
+}
+export function protectionError(broken) {
+  const list = broken.slice(0, 5).map(b => `${b.label ? `"${b.label}" (${b.id})` : b.id}: ${b.reason}`).join('; ');
+  return new EditError(`This change breaks ${broken.length} protected shot(s): ${list}. Work around them, or ask the user and then unlock with {op:"set", clip:"${broken[0].id}", locked:false}.`, 'SHOT_PROTECTED');
+}
+
+// ---------------------------------------------------------------- framing and tracks (shared by renderer and monitor)
+
+/**
+ * Where a source picture of aspect `srcAspect` lands in a frame of aspect `outAspect`, as an affine map of
+ * fractions: X = kx·u + bx, Y = ky·v + by (u, v = fractions of the source; X, Y = fractions of the frame).
+ * `cover` = scaled to cover the frame (times `zoom`) and cropped at the focus point; otherwise fitted and centred.
+ */
+export function framingMap(srcAspect, outAspect, { cover = false, zoom = 1, focusX = 0.5, focusY = 0.5 } = {}) {
+  const a = srcAspect > 0 ? srcAspect : 16 / 9, A = outAspect > 0 ? outAspect : 16 / 9;
+  const s = cover ? Math.max(A / a, 1) * zoom : Math.min(A / a, 1);
+  const sw = a * s, sh = s;
+  const x0 = cover ? (sw - A) * focusX : (sw - A) / 2, y0 = cover ? (sh - 1) * focusY : (sh - 1) / 2;
+  return { kx: sw / A, bx: -x0 / A, ky: sh, by: -y0 };
+}
+
+/** A track or path [[t, a, b, …]…] at time t: straight lines between keys, held before the first and after the last. */
+export function interpolateKeys(keys, t) {
+  if (t <= keys[0][0]) return [t, ...keys[0].slice(1)];
+  const last = keys.at(-1);
+  if (t >= last[0]) return [t, ...last.slice(1)];
+  let lo = 0, hi = keys.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (keys[mid][0] <= t) lo = mid; else hi = mid; }
+  const a = keys[lo], b = keys[hi], p = (t - a[0]) / (b[0] - a[0]);
+  return [t, ...a.slice(1).map((v, i) => v + (b[i + 1] - v) * p)];
+}
+/** Where the tracked areas are on the widescreen monitor at timeline time t: [{ track, x, y, w, h }]. */
+export function trackedAt(tracks = [], clips = [], sources = [], t = 0) {
+  if (!tracks.length || !clips.length) return [];
+  const hit = clipAt(clips, t); if (!hit) return [];
+  const { clip, sourceTime } = hit, p = Math.max(0, Math.min(1, (sourceTime - clip.start) / (clip.end - clip.start))), e = p * p * (3 - 2 * p);
+  const v = sources[clip.sourceIndex]?.video, aspect = v?.width > 0 && v?.height > 0 ? v.width / v.height : 16 / 9, mix = (a, b, k) => a + ((b ?? a) - a) * k;
+  const map = framingMap(aspect, 16 / 9, clip.framing === 'fill' ? { cover: true, zoom: mix(clip.zoom ?? 1, clip.zoomEnd, p), focusX: mix(clip.focusX ?? 0.5, clip.focusXEnd, e), focusY: mix(clip.focusY ?? 0.5, clip.focusYEnd, e) } : {});
+  return tracks.filter(k => k.sourceIndex === clip.sourceIndex && sourceTime >= k.keys[0][0] - 0.01 && sourceTime <= k.keys.at(-1)[0] + 0.1).map(track => {
+    let [, x, y, w, h] = interpolateKeys(track.keys, sourceTime); const pad = track.pad ?? 0.15;
+    x -= w * pad / 2; y -= h * pad / 2; w *= 1 + pad; h *= 1 + pad; if (clip.mirror) x = 1 - x - w;
+    return { track, x: map.kx * x + map.bx, y: map.ky * y + map.by, w: map.kx * w, h: map.ky * h };
+  });
+}
+
 /** Apply a batch atomically. Errors name the failing operation. */
 export function applyOperations(state, operations, context = {}) {
   if (!Array.isArray(operations) || !operations.length || operations.length > 100) throw new EditError('Provide 1 to 100 operations.');
   let next = { clips: state.clips.map(c => ({ ...c })), options: { ...state.options } };
+  const released = new Set();
   operations.forEach((operation, i) => {
+    if (operation?.op === 'set' && operation.locked === false) {
+      const refs = operation.clip === 'all' || operation.clips === 'all' ? next.clips.map((_, k) => k) : operation.clips ?? [operation.clip];
+      for (const ref of refs) { const c = typeof ref === 'string' ? next.clips.find(x => x.id === ref) : next.clips[ref]; if (c) released.add(c.id); }
+    }
     try { next = applyOperation(next, operation, context); }
     catch (e) { const err = new EditError(`Operation ${i + 1} (${operation?.op ?? '?'}): ${e.message}`, e.code); throw err; }
   });
+  if (state.clips.some(c => c.locked)) {
+    const broken = brokenProtection(state.clips, next.clips, released);
+    if (broken.length) throw protectionError(broken);
+    // A whole-timeline replace that kept the shot but dropped the flag keeps the flag.
+    const locked = new Set(state.clips.filter(c => c.locked && !released.has(c.id)).map(c => c.id));
+    next.clips = next.clips.map(c => (locked.has(c.id) && !c.locked ? { ...c, locked: true } : c));
+  }
   // Sections whose first shot was deleted move to the next surviving shot (in the original order); none left → dropped.
   if (next.options.sections?.length) {
     const alive = new Set(next.clips.map(c => c.id)), order = state.clips.map(c => c.id);

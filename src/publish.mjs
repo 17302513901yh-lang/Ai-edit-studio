@@ -6,10 +6,10 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { StudioError, writeJsonAtomic } from './paths.mjs';
-import { findFfmpegTools, inspectFfmpeg } from './ffmpeg.mjs';
-import { runProcess } from './process.mjs';
+import { findFfmpegTools, inspectFfmpeg, pictureSeek } from './ffmpeg.mjs';
+import { runProcess, endWithJob } from './process.mjs';
 import { filterColors } from './render.mjs';
-import { layout, totalDuration, sectionSpans } from '../public/edit-ops.js';
+import { layout, totalDuration, sectionSpans, interpolateKeys } from '../public/edit-ops.js';
 import { curvesFor, clipEnergy } from '../public/insights.js';
 import { mapCaptions, toSrt, toVtt } from '../public/captions.js';
 import { maskText, censorSet, normalizeRegions, regionFilter, mapRegionRect, framingMap, sourceAspect } from './pro.mjs';
@@ -158,10 +158,12 @@ export function metadataDrafts({ title, brief, cta, chapterList = [], tags = [],
 
 function grabGray(file, time, tools, still) {
   return new Promise(resolve => {
-    const child = spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', ...(still ? [] : ['-ss', time.toFixed(3)]), '-protocol_whitelist', 'file,pipe', '-i', file,
-      '-frames:v', '1', '-vf', 'scale=160:90,format=gray', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true });
+    const child = endWithJob(spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', ...(still ? [] : ['-ss', pictureSeek(time)]), '-protocol_whitelist', 'file,pipe', '-i', file,
+      '-frames:v', '1', '-vf', 'scale=160:90,format=gray', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true }));
     const chunks = [];
-    child.stdout.on('data', c => chunks.push(c)); child.on('error', () => resolve(null)); child.on('close', () => { const b = Buffer.concat(chunks); resolve(b.length >= 160 * 90 ? b : null); });
+    child.stdout.on('data', c => chunks.push(c)); child.on('error', () => resolve(null)); child.on('close', () => {
+      if (child.stoppedByJob) return resolve(null);
+      const b = Buffer.concat(chunks); resolve(b.length >= 160 * 90 ? b : null); });
   });
 }
 /** Sharpness (Laplacian variance), exposure and contrast of a frame: a cheap "is this a good still?" score. */
@@ -202,13 +204,13 @@ export async function pickStills(project, { count = 3, tools = findFfmpegTools()
 }
 
 /** Render a thumbnail/cover with an optional big title and a brand accent bar. */
-async function renderStill({ source, time, out, width, height, focusX = 0.5, focusY = 0.5, title, titleFile, lines = 1, fontFile, colors, tools, drawtext, clip = null, regions = [] }) {
+async function renderStill({ source, time, out, width, height, focusX = 0.5, focusY = 0.5, title, titleFile, lines = 1, fontFile, colors, tools, drawtext, clip = null, regions = [], tracks = [] }) {
   const c = filterColors(colors);
   const vertical = height > width;
   const size = Math.round((vertical ? width / 7 : width / 13));
   let vf = `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${width}:${height}:(iw-ow)*${focusX}:(ih-oh)*${focusY},eq=contrast=1.06:saturation=1.12,setsar=1`;
   // Redaction: the regions active at this moment of the edit, mapped from the widescreen frame to this still.
-  const covered = regionFilter(stillRegions({ clip, regions, source, width, height, focusX, focusY }), { input: 'rgin', width, height, duration: 1e6 });
+  const covered = regionFilter([...stillRegions({ clip, regions, source, width, height, focusX, focusY }), ...stillTracks({ clip, tracks, time, source, width, height, focusX, focusY })], { input: 'rgin', width, height, duration: 1e6 });
   if (covered.lines.length) vf = `${vf}[rgin];${covered.lines.join(';')};[${covered.output}]null`;
   if (title && drawtext) {
     // The title block ends at ~86% (vertical, above the platform UI) or ~90% of the height.
@@ -217,7 +219,7 @@ async function renderStill({ source, time, out, width, height, focusX = 0.5, foc
     vf += `,drawbox=x=${Math.round(width * 0.05)}:y=${top}:w=${Math.round(width * 0.012)}:h=${Math.round(size * (1.17 * lines + 0.05))}:color=${c.accent}@1:t=fill`;
     vf += `,drawtext=${font}textfile='${filterPath(titleFile)}':expansion=none:fontcolor=${c.text}:fontsize=${size}:borderw=${Math.max(3, Math.round(size / 10))}:bordercolor=black@0.85:line_spacing=${Math.round(size / 6)}:x=w*0.08:y=${top}`;
   }
-  await runProcess(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-n', ...(source.still ? [] : ['-ss', time.toFixed(3)]), '-protocol_whitelist', 'file,pipe', '-i', source.file,
+  await runProcess(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-n', ...(source.still ? [] : ['-ss', pictureSeek(time)]), '-protocol_whitelist', 'file,pipe', '-i', source.file,
     '-frames:v', '1', '-vf', vf, '-q:v', '2', out], { timeoutMs: 60_000 });
 }
 /**
@@ -234,6 +236,16 @@ export function stillRegions({ clip, regions, source, width, height, focusX = 0.
   const ref = states.map(st => framingMap(a, 16 / 9, st)), outMap = [framingMap(a, width / height, { cover: true, focusX, focusY })];
   return regions.filter(g => t >= (g.start ?? 0) - 0.001 && (g.end == null || t < g.end + 0.001))
     .map(g => { const rect = mapRegionRect(g, ref, outMap); return rect ? { ...g, ...rect, start: 0, end: null } : null; }).filter(Boolean);
+}
+/** Areas that follow a subject, at source second `time`, in the coordinates of a still cropped at focusX/focusY. */
+export function stillTracks({ clip, tracks = [], time, source, width, height, focusX = 0.5, focusY = 0.5 }) {
+  if (!clip || !tracks.length) return [];
+  const map = framingMap(sourceAspect(source), width / height, { cover: true, focusX, focusY }), cut = v => Math.max(0, Math.min(1, v));
+  return tracks.filter(k => k.mode !== 'none' && k.sourceIndex === clip.sourceIndex && time >= k.keys[0][0] - 0.05 && time <= k.keys.at(-1)[0] + 0.1).map(k => {
+    const [, x, y, w, h] = interpolateKeys(k.keys, time), pad = k.pad ?? 0.15;
+    const x0 = cut(map.kx * (x - w * pad / 2) + map.bx), x1 = cut(map.kx * (x + w * (1 + pad / 2)) + map.bx), y0 = cut(map.ky * (y - h * pad / 2) + map.by), y1 = cut(map.ky * (y + h * (1 + pad / 2)) + map.by);
+    return x1 - x0 > 0.002 && y1 - y0 > 0.002 ? { mode: k.mode, strength: k.strength, color: k.color, x: x0, y: y0, w: x1 - x0, h: y1 - y0, start: 0, end: null } : null;
+  }).filter(Boolean);
 }
 export function wrapTitle(text, max) {
   const value = String(text ?? '');
@@ -306,11 +318,11 @@ export async function buildPublishPack(project, dir, request = {}, { brand = nul
         await fs.writeFile(titleFile, wrapped, 'utf8');
         const out = path.join(dir, `${kind}-${i + 1}.jpg`);
         await renderStill({ source, time: s.time, out, width: vertical ? 1080 : 1280, height: vertical ? 1920 : 720, focusX: vertical ? s.clip.focusX ?? 0.5 : 0.5, focusY: s.clip.focusY ?? 0.5,
-          title, titleFile, lines: wrapped.split('\n').length, fontFile, colors: brand ? { primary: brand.primary, accent: brand.accent, text: brand.text } : {}, tools, drawtext: info.capabilities?.drawtext, clip, regions });
+          title, titleFile, lines: wrapped.split('\n').length, fontFile, colors: brand ? { primary: brand.primary, accent: brand.accent, text: brand.text } : {}, tools, drawtext: info.capabilities?.drawtext, clip, regions, tracks: project.options.tracks ?? [] });
         files.push({ kind, file: out, sourceIndex: s.sourceIndex, sourceTime: Math.round(s.time * 1000) / 1000, quality: s.quality });
       }
       const plain = path.join(dir, `still-${i + 1}.jpg`);
-      await renderStill({ source, time: s.time, out: plain, width: 1920, height: 1080, tools, drawtext: false, clip, regions });
+      await renderStill({ source, time: s.time, out: plain, width: 1920, height: 1080, tools, drawtext: false, clip, regions, tracks: project.options.tracks ?? [] });
       files.push({ kind: 'still', file: plain, sourceIndex: s.sourceIndex, sourceTime: Math.round(s.time * 1000) / 1000 });
     }
   } finally { await fs.rm(titleFile, { force: true }).catch(() => {}); }

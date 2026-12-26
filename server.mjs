@@ -11,10 +11,10 @@ import { listProjects, createProject, getProject, projectView, saveProject, anal
   editProject, revisionState, listHistory, diffRevisions, restoreRevision, insightsProject, reviewProject, timelineProject, storyboard, musicBeats, duplicateProject,
   listStyles, saveStyle, applyStyle, importCaptionsFile,
   autoEditProject, transcribeProject, importTranscript, readTranscript, textEditProject, reframeProject, publishPack, publishFile, listBrands, saveBrand, applyBrand, speechInfo,
-  studioEvents, listQueue, cancelQueued, waitProject, findClipsProject, qcExport, freezeFrame,
+  studioEvents, listQueue, importTimeline, cancelQueued, mergeProject, stopJob, resumeJob, waitProject, findClipsProject, qcExport, freezeFrame,
   renderRange, fitDurationProject, sectionsProject, searchTool, assembleProject, syncProject, multicamProject, exportTimelineProject, commentsProject, proxiesProject,
   lutProject, colorMatchProject, stabilizeProject, musicFitProject, audioRepairProject, sfxProject, autoZoomProject, autoBrollProject, compareProject, musicProject, storyApply,
-  retakesProject, censorProject, redactProject, scenesProject, checkProject, watchProject, estimateProject, convertExport, localizeProject } from './src/studio.mjs';
+  retakesProject, censorProject, redactProject, trackProject, scenesProject, checkProject, watchProject, estimateProject, convertExport, localizeProject } from './src/studio.mjs';
 import { listRecipes, saveRecipe, getRecipe, startRecipe, recipeRun, listRuns } from './src/recipes.mjs';
 import { setupSpeech } from './src/transcribe.mjs';
 import { PLATFORMS } from './src/autoedit.mjs';
@@ -243,7 +243,12 @@ async function routeApi(request, response, url) {
   }
   if (pathname === '/api/studio/queue') {
     if (method === 'GET') return json(response, 200, { ok: true, queue: listQueue() });
-    if (method === 'POST') { const body = await readJsonBody(request); return json(response, 200, { ok: true, ...cancelQueued(String(body.cancel ?? '')) }); }
+    if (method === 'POST') { 
+      const body = await readJsonBody(request);
+      if (body.stop !== undefined) return json(response, 200, { ok: true, ...(await stopJob(body.stop === true ? null : String(body.stop))) });
+      if (body.resume !== undefined) return json(response, 202, { ok: true, ...(await resumeJob(String(body.resume))) });
+      return json(response, 200, { ok: true, ...cancelQueued(String(body.cancel ?? '')) });
+    }
   }
   if (pathname === '/api/studio/recipes') {
     if (method === 'GET') return json(response, 200, { ok: true, recipes: await listRecipes(), runs: listRuns() });
@@ -276,11 +281,16 @@ async function routeApi(request, response, url) {
       return json(response, 201, { ok: true, project: await createProject({ ...body, author: body.author ?? (!c || c === 'editor' ? 'editor' : c === 'cli' ? 'agent' : c.slice(0, 40)) }) });
     }
   }
+  if (method === 'POST' && pathname === '/api/studio/import-timeline') {
+    request.setTimeout(900_000);
+    const body = await readJsonBody(request, 12 * 1024 * 1024), c = String(request.headers['x-studio-client'] || '').trim();
+    return json(response, body.dryRun === true ? 200 : 201, { ok: true, ...(await importTimeline({ ...body, author: body.author ?? (!c || c === 'editor' ? 'editor' : c === 'cli' ? 'agent' : c.slice(0, 40)) })) });
+  }
   if (method === 'POST' && pathname === '/api/studio/import') {
     request.setTimeout(30 * 60_000);
     return json(response, 201, { ok: true, imported: await importFile(request, url.searchParams.get('name') ?? '') });
   }
-  const studioMatch = pathname.match(/^\/api\/studio\/projects\/([0-9a-f-]+)(?:\/(analyze|replan|export|media|silence|frame|edit|revision|history|diff|restore|insights|review|timeline|storyboard|beats|duplicate|style|captions|auto-edit|transcribe|transcript|text-edit|reframe|publish|publish-file|brand|find-clips|qc|wait|freeze|render-range|retakes|censor|redact|scenes|check|watch|estimate|convert|localize|fit-duration|sections|search|assemble|sync|multicam|export-timeline|comments|proxies|lut|color-match|stabilize|music-fit|audio-repair|sfx|auto-zoom|auto-broll|compare|music))?(?:\/(source|thumbnail|export|filmstrip|storyboard|music|narration)\/([0-9a-f-]+))?$/);
+  const studioMatch = pathname.match(/^\/api\/studio\/projects\/([0-9a-f-]+)(?:\/(analyze|replan|export|media|silence|frame|edit|revision|history|diff|restore|insights|review|timeline|storyboard|beats|duplicate|merge|style|captions|auto-edit|transcribe|transcript|text-edit|reframe|publish|publish-file|brand|find-clips|qc|wait|freeze|render-range|retakes|censor|redact|track|scenes|check|watch|estimate|convert|localize|fit-duration|sections|search|assemble|sync|multicam|export-timeline|comments|proxies|lut|color-match|stabilize|music-fit|audio-repair|sfx|auto-zoom|auto-broll|compare|music))?(?:\/(source|thumbnail|export|filmstrip|storyboard|music|narration)\/([0-9a-f-]+))?$/);
   if (studioMatch) {
     const [, id, action, kind, key] = studioMatch;
     const by = client => { const c = String(client || '').trim(); return !c || c === 'editor' ? 'editor' : c === 'cli' ? 'agent' : c.slice(0, 40); };
@@ -310,16 +320,16 @@ async function routeApi(request, response, url) {
     if (method === 'POST') {
       const body = await readJsonBody(request, action === 'transcript' ? 12 * 1024 * 1024 : BODY_LIMIT);
       if (['edit', 'restore', 'analyze', 'replan', 'auto-edit', 'transcribe', 'transcript', 'text-edit', 'reframe', 'brand', 'fit-duration', 'sections', 'assemble', 'multicam', 'comments'].includes(action)) body.author ??= by(request.headers['x-studio-client']);
-      if (['retakes', 'censor', 'redact', 'scenes', 'localize'].includes(action)) {
+      if (['retakes', 'censor', 'redact', 'track', 'scenes', 'localize'].includes(action)) {
         body.author ??= by(request.headers['x-studio-client']);
-        const fn = { retakes: retakesProject, censor: censorProject, redact: redactProject, scenes: scenesProject, localize: localizeProject }[action];
+        const fn = { retakes: retakesProject, censor: censorProject, redact: redactProject, track: trackProject, scenes: scenesProject, localize: localizeProject }[action];
         return json(response, 200, { ok: true, ...(await fn(id, body)) });
       }
       if (action === 'check') { request.setTimeout(900_000); return json(response, 200, { ok: true, check: await checkProject(id, body) }); }
       if (action === 'watch') { request.setTimeout(900_000); return json(response, 200, { ok: true, watch: await watchProject(id, body) }); }
       if (action === 'estimate') return json(response, 200, { ok: true, estimate: await estimateProject(id, body) });
       if (action === 'convert') { request.setTimeout(900_000); return json(response, 201, { ok: true, ...(await convertExport(id, body)) }); }
-      if (action === 'render-range') { const p = await renderRange(id, body); return json(response, 202, { ok: true, project: p, ...(p.job ? { job: p.job } : {}) }); }
+      if (action === 'render-range') { const p = await renderRange(id, body); return json(response, 202, { ok: true, project: p, ...(p.job?.position ? { job: p.job } : {}) }); }
       if (action === 'fit-duration') return json(response, 200, { ok: true, ...(await fitDurationProject(id, body)) });
       if (action === 'sections') return json(response, 200, { ok: true, ...(await sectionsProject(id, body)) });
       if (action === 'search') return json(response, 200, { ok: true, ...(await searchTool(id, body)) });
@@ -337,7 +347,7 @@ async function routeApi(request, response, url) {
       }
       if (action === 'music') { request.setTimeout(900_000); return json(response, 200, { ok: true, ...(await musicProject(id, { ...body, author: body.author ?? by(request.headers['x-studio-client']) })) }); }
       if (action === 'compare') return json(response, 202, { ok: true, ...(await compareProject(id, body)) });
-      if (action === 'auto-edit') { const p = await autoEditProject(id, body); return json(response, 202, { ok: true, project: p, ...(p.job ? { job: p.job } : {}) }); }
+      if (action === 'auto-edit') { const p = await autoEditProject(id, body); return json(response, 202, { ok: true, project: p, ...(p.job?.position ? { job: p.job } : {}) }); }
       if (action === 'find-clips') return json(response, 200, { ok: true, ...(await findClipsProject(id, { ...body, author: body.author ?? by(request.headers['x-studio-client']) })) });
       if (action === 'qc') return json(response, 200, { ok: true, qc: await qcExport(id, body) });
       if (action === 'wait') { request.setTimeout(300_000); return json(response, 200, { ok: true, ...(await waitProject(id, body)) }); }
@@ -354,12 +364,13 @@ async function routeApi(request, response, url) {
       if (action === 'beats') return json(response, 200, { ok: true, beats: await musicBeats(id, body) });
       if (action === 'style') return json(response, 200, { ok: true, ...(await applyStyle(id, { ...body, author: body.author ?? by(request.headers['x-studio-client']) })) });
       if (action === 'captions') return json(response, 200, { ok: true, ...(await importCaptionsFile(id, { ...body, author: body.author ?? by(request.headers['x-studio-client']) })) });
+      if (action === 'merge') return json(response, 200, { ok: true, ...(await mergeProject(id, { ...body, author: body.author ?? by(request.headers['x-studio-client']) })) });
       if (action === 'duplicate') return json(response, 201, { ok: true, project: await duplicateProject(id, { ...body, author: body.author ?? by(request.headers['x-studio-client']) }) });
       if (action === 'silence') return json(response, 200, { ok: true, proposal: await silenceProposal(id, body) });
       if (action === 'frame') return json(response, 200, { ok: true, frame: await previewFrame(id, body) });
       if (action === 'analyze') return json(response, 202, { ok: true, project: await analyzeProject(id, body) });
       if (action === 'replan') return json(response, 200, { ok: true, project: await replanProject(id, body) });
-      if (action === 'export') { const p = await exportProject(id, body); return json(response, 202, { ok: true, project: p, ...(p.job ? { job: p.job } : {}) }); }
+      if (action === 'export') { const p = await exportProject(id, body); return json(response, 202, { ok: true, project: p, ...(p.job?.position ? { job: p.job } : {}) }); }
     }
     throw new StudioError('METHOD_NOT_ALLOWED', 'Method not allowed.');
   }

@@ -1,6 +1,6 @@
 // AI Edit Studio driven by an OpenAI model through the Responses API — no dependencies, Node 20+.
 //   OPENAI_API_KEY=… node examples/openai/openai-agent.mjs [--skill viral-short] [--model gpt-5] "Make a TikTok from D:\clips\a.mp4 …"
-// The model sees the same 68 tools as MCP/HTTP/CLI; calls run in the local engine (started when needed).
+// The model sees the same 71 tools as MCP/HTTP/CLI; calls run in the local engine (started when needed).
 // Only the prompt, tool results and storyboard/frame JPEGs go to OpenAI; your video files never do.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,7 +18,7 @@ export async function instructionsFor(skill) {
 
 // Visual results come back as a JPEG the model can look at, not as base64 text in the tool output.
 export function splitImage(result) {
-  for (const key of ['frame', 'storyboard']) {
+  for (const key of ['frame', 'storyboard', 'watch', 'sheet']) {
     if (result?.[key]?.imageBase64) {
       const { imageBase64, ...meta } = result[key];
       return { output: { ...result, [key]: { ...meta, image: 'attached below' } }, image: `data:image/jpeg;base64,${imageBase64}` };

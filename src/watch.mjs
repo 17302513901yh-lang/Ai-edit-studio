@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { endWithJob, jobStopped, killProcess } from './process.mjs';
 import { StudioError } from './paths.mjs';
 import { findFfmpegTools } from './ffmpeg.mjs';
 import { captionDrawStyle, textDrawStyle, captionWrapMax, textWrapMax, wrapLines, filterPath, filterColors } from './render.mjs';
@@ -120,9 +121,9 @@ const AUDIBLE = -60; // dBFS: a window above this has something to hear
 /** Level of the finished mix in 20 ms windows (dBFS, mono). Streamed: a 20-minute render stays a few hundred kB. */
 export function audioEnvelope(file, { tools = findFfmpegTools(), maxSeconds = 1500 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', file, '-t', String(maxSeconds), '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true });
+    const child = endWithJob(spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe', '-i', file, '-t', String(maxSeconds), '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true }));
     const db = []; let rest = Buffer.alloc(0), sum = 0, n = 0, err = '';
-    const timer = setTimeout(() => { child.kill(); reject(new StudioError('WATCH_TIMEOUT', 'Listening to the render took too long.')); }, 10 * 60_000);
+    const timer = setTimeout(() => { killProcess(child); reject(new StudioError('WATCH_TIMEOUT', 'Listening to the render took too long.')); }, 10 * 60_000);
     child.stdout.on('data', chunk => {
       const data = rest.length ? Buffer.concat([rest, chunk]) : chunk;
       const even = data.length - (data.length % 2);
@@ -134,7 +135,10 @@ export function audioEnvelope(file, { tools = findFfmpegTools(), maxSeconds = 15
     });
     child.stderr.on('data', c => { err = (err + c).slice(-1500); });
     child.on('error', e => { clearTimeout(timer); reject(e); });
-    child.on('close', () => { clearTimeout(timer); resolve({ window: WINDOW / RATE, db: Float32Array.from(db), duration: db.length * WINDOW / RATE, error: db.length ? null : err.trim() || 'no sound' }); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      if (child.stoppedByJob) return reject(jobStopped());
+      resolve({ window: WINDOW / RATE, db: Float32Array.from(db), duration: db.length * WINDOW / RATE, error: db.length ? null : err.trim() || 'no sound' }); });
   });
 }
 
@@ -269,13 +273,16 @@ export function mapTime(t, fromRows, toRows) {
 /** ffmpeg → raw bytes (argv only). */
 function capture(tools, args, { maxBytes, timeoutMs = 60_000 } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(tools.ffmpeg, args, { windowsHide: true });
+    const child = endWithJob(spawn(tools.ffmpeg, args, { windowsHide: true }));
     const chunks = []; let size = 0, err = '';
-    const timer = setTimeout(() => { child.kill(); reject(new StudioError('WATCH_TIMEOUT', 'Reading a frame took too long.')); }, timeoutMs);
-    child.stdout.on('data', c => { chunks.push(c); size += c.length; if (size > maxBytes) child.kill(); });
+    const timer = setTimeout(() => { killProcess(child); reject(new StudioError('WATCH_TIMEOUT', 'Reading a frame took too long.')); }, timeoutMs);
+    child.stdout.on('data', c => { chunks.push(c); size += c.length; if (size > maxBytes) killProcess(child); });
     child.stderr.on('data', c => { err = (err + c).slice(-1500); });
     child.on('error', e => { clearTimeout(timer); reject(e); });
-    child.on('close', () => { clearTimeout(timer); resolve({ data: Buffer.concat(chunks), err: err.trim() }); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      if (child.stoppedByJob) return reject(jobStopped());
+      resolve({ data: Buffer.concat(chunks), err: err.trim() }); });
   });
 }
 /** Size of the measuring frame: the render's shape, 480 px on the long side (even numbers). */

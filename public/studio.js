@@ -12,6 +12,7 @@ import { initDirector07, render07, onTab07, reset07, decorateExport } from './di
 import { initDirector08, render08, onTab08, reset08 } from './director08.js';
 import { initDirector09, render09, onTab09 } from './director09.js';
 import { initMusic, renderMusic, onTabMusic } from './music.js';
+import { initControl, renderControl, renderJob, renderTrackBoxes, resetControl, onTabControl, toggleLock } from './control.js';
 import { initWatch, renderWatch, onTabWatch, resetWatch } from './watch.js';
 
 const $ = id => document.getElementById(id);
@@ -75,7 +76,7 @@ const timeline = new Timeline($('timeline'), {
 
 function onPlayerTime(t) {
   if (state.mode === 'program') {
-    state.playhead = t; timeline.renderPlayhead(t); if (player.playing) timeline.follow(t);
+    state.playhead = t; renderTrackBoxes(t); timeline.renderPlayhead(t); if (player.playing) timeline.follow(t);
     $('timecode').textContent = formatTime(t, 2);
   } else {
     $('timecode').textContent = formatTime(t, 2); renderSourceScrub();
@@ -85,7 +86,7 @@ function seek(t) {
   if (state.mode !== 'program') setMode('program');
   state.playhead = Math.max(0, Math.min(t, totalDuration(state.clips)));
   player.seek(state.playhead);
-  timeline.renderPlayhead(state.playhead);
+  timeline.renderPlayhead(state.playhead); renderTrackBoxes(state.playhead);
   $('timecode').textContent = formatTime(state.playhead, 2);
 }
 let peekTimer;
@@ -119,7 +120,7 @@ function edit(ops, label) {
     setTimeout(() => { state.flash.clear(); }, 1700);
     if (label) status(`${label} · ${diff.summary}`);
     return true;
-  } catch (e) { state.liveClips = null; toast(e.message); renderAll(); return false; }
+  } catch (e) { state.liveClips = null; toast(e.code === 'SHOT_PROTECTED' ? t('This shot is protected, so it stays as it is. Select it and press P to release it.') : e.message); renderAll(); return false; }
 }
 function setOption(key, value, { commit = false } = {}) {
   if (state.options[key] === value) return;
@@ -143,6 +144,8 @@ async function save({ quiet = false } = {}) {
   if (!state.project || !state.dirty) return true;
   const body = { revision: state.project.revision, options: state.options, author: 'editor' };
   if (state.clips.length) body.clips = coreClips(state.clips);
+  // Shots the person unlocked here (or whose protection was undone): anything else keeps its protection.
+  body.released = coreClips(state.project.plan?.clips ?? []).filter(c => c.locked && !state.clips.some(x => x.id === c.id && x.locked)).map(c => c.id);
   state.inflight++;
   try {
     const data = await api(endpoint(), 'PATCH', body);
@@ -181,7 +184,7 @@ async function openProject(id, { silent = false } = {}) {
   try {
     const { project } = await api(`/api/studio/projects/${id}`);
     player.pause();
-    acceptProject(project); state.dirty = false; state.selection.clear(); state.range = { in: null, out: null }; resetDirector(); reset07(); reset08(); resetWatch();
+    acceptProject(project); state.dirty = false; state.selection.clear(); state.range = { in: null, out: null }; resetDirector(); reset07(); reset08(); resetWatch(); resetControl();
     state.playhead = 0; state.srcIn = state.srcOut = null; state.beatInfo = null;
     history.reset(snapshot());
     window.history.replaceState(null, '', `#${id}`);
@@ -295,7 +298,7 @@ function updateChrome() {
   $('beat-sync').disabled = locked || !currentBeats().length || state.clips.length < 2;
   $('detect-beats').disabled = locked || !state.options.music;
   $('style-apply').disabled = locked; $('style-save').disabled = locked || !p;
-  renderDirector(); render07(); render08(); render09(); renderMusic(); renderWatch();
+  renderDirector(); render07(); render08(); render09(); renderMusic(); renderWatch(); renderControl();
 }
 function status(text) { $('status-message').textContent = text; }
 function statusView() {
@@ -311,7 +314,7 @@ function statusView() {
   } else { $('progress-text').textContent = ''; statusView.start = null; }
   const warnings = [...new Set(p.warnings ?? [])];
   $('warnings').textContent = warnings.length ? `⚠ ${warnings.at(-1)}` : ''; $('warnings').title = warnings.join('\n');
-  updateChrome();
+  renderJob(); updateChrome();
 }
 
 // Inspector: selected shot
@@ -825,7 +828,7 @@ function switchTab(side, tab) {
   $$('.tab-body', panel).forEach(b => { b.hidden = b.dataset.panel !== tab; });
   if (tab === 'history' || tab === 'agent') loadHistory();
   if (tab === 'agent') { $('agent-config').textContent = agentConfig($$('#agent-client .active')[0]?.dataset.client); }
-  onTab(tab); onTab07(tab); onTab08(tab); onTab09(tab); onTabMusic(tab); onTabWatch(tab);
+  onTab(tab); onTab07(tab); onTab08(tab); onTab09(tab); onTabMusic(tab); onTabWatch(tab); onTabControl(tab);
 }
 for (const side of ['left', 'right']) $$(`.${side} .tabs button`).forEach(b => b.onclick = () => switchTab(side, b.dataset.tab));
 
@@ -949,6 +952,7 @@ function bindKeys() {
       case '.': if (!program) insertFromSource('end'); break;
       case 'm': case 'M': if (program) addMarker(); break;
       case 'n': case 'N': $('snap').checked = !$('snap').checked; timeline.snap = $('snap').checked; status(t(timeline.snap ? 'Snap on' : 'Snap off')); break;
+      case 'p': case 'P': if (program) toggleLock(); break;
       case 'v': case 'V': setTool('select'); break;
       case 'b': case 'B': setTool('blade'); break;
       case '+': case '=': timeline.setZoom(timeline.pps * 1.25, state.playhead); $('zoom').value = Math.round(timeline.pps); break;
@@ -965,6 +969,9 @@ function setTool(tool) { timeline.tool = tool; $('tool-select').classList.toggle
 
 // ---------------------------------------------------------------- misc bindings
 function bindChrome() {
+  // Enter in a field of the side panel must not submit its form: that reloaded the page. (An onsubmit attribute did
+  // this before, but the content policy of the editor blocks inline handlers.)
+  for (const form of $$('form:not([method=dialog])')) form.addEventListener('submit', e => e.preventDefault());
   $('undo').onclick = undo; $('redo').onclick = redo; $('save').onclick = () => save();
   $('analyze').onclick = () => action('analyze', {}, { label: t('Analysis started') });
   $('replan').onclick = () => action('replan', {}, { label: t('New proposal') });
@@ -1081,6 +1088,7 @@ initDirector07({ state, api, endpoint, toast, status, save, acceptProject, rende
   sources, peekSource, refreshList, openProject: id => openProject(id), pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initDirector09({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, history, snapshot, fillOptions, updateChrome, conflict, busy, edit, setOption, upload,
   pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
+initControl({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, conflict, busy, edit, refreshList, fillOptions, loadHistory: () => loadHistory(), openProject: id => openProject(id), pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initWatch({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, seek, conflict, busy, edit, pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initMusic({ state, api, endpoint, toast, save, acceptProject, renderAll, statusView, history, snapshot, fillOptions, updateChrome, conflict, busy });
 initDirector08({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, seek, history, snapshot, fillOptions, updateChrome, conflict, busy, edit, peekSource,

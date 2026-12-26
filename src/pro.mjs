@@ -2,7 +2,8 @@
 // the ship gate (studio_check), render estimates, story variables and caption localisation.
 // No FFmpeg and no project state in here, so every function is unit-testable.
 import { bare, splitWords } from '../public/transcript.js';
-import { layout, LIMITS } from '../public/edit-ops.js';
+import { layout, LIMITS, framingMap } from '../public/edit-ops.js';
+export { framingMap };
 import { sentences } from './clips.mjs';
 
 const r3 = v => Math.round(v * 1000) / 1000;
@@ -203,19 +204,6 @@ export function normalizeRegions(rows = []) {
 export function sourceAspect(source) {
   const w = Number(source?.video?.width), h = Number(source?.video?.height);
   return w > 0 && h > 0 ? w / h : 16 / 9;
-}
-
-/**
- * Where a source picture of aspect `srcAspect` lands in a frame of aspect `outAspect`, as an affine map of
- * fractions: X = kx·u + bx, Y = ky·v + by (u, v = fractions of the source; X, Y = fractions of the frame).
- * `cover` = scaled to cover the frame (times `zoom`) and cropped at the focus point; otherwise fitted and centred.
- */
-export function framingMap(srcAspect, outAspect, { cover = false, zoom = 1, focusX = 0.5, focusY = 0.5 } = {}) {
-  const a = srcAspect > 0 ? srcAspect : 16 / 9, A = outAspect > 0 ? outAspect : 16 / 9;
-  const s = cover ? Math.max(A / a, 1) * zoom : Math.min(A / a, 1);
-  const sw = a * s, sh = s;
-  const x0 = cover ? (sw - A) * focusX : (sw - A) / 2, y0 = cover ? (sh - 1) * focusY : (sh - 1) / 2;
-  return { kx: sw / A, bx: -x0 / A, ky: sh, by: -y0 };
 }
 
 /**

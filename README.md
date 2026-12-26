@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/site/assets/icon.png" alt="AI Edit Studio icon" width="96" height="96"></p>
 
-# AI Edit Studio — Director 0.14
+# AI Edit Studio — Director 0.15
 <p align="center"><b>Your footage. Your story. Your studio.</b><br>A local-first video editor for creators and their AI agents.</p>
 <p align="center"><a href="https://laaielichter.github.io/Ai-edit-studio/">Project website</a> · <a href="#install-and-start-windows-beta">Get started</a> · <a href="docs/INTEGRATIONS.md">Connect your agent</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
 
@@ -11,7 +11,7 @@
 ## One studio. Your final cut.
 
 A **local-first video editor** for creators, game developers and their agents. One engine with a
-pro timeline for people and the same 68 tools for agents (MCP, HTTP/OpenAPI, CLI). Your footage never
+pro timeline for people and the same 71 tools for agents (MCP, HTTP/OpenAPI, CLI). Your footage never
 leaves your machine; originals are only read.
 
 *Formerly Game Trailer Studio. Existing projects, storage paths, `GAME_TRAILER_STUDIO_*` settings and the
@@ -19,6 +19,21 @@ leaves your machine; originals are only read.
 [docs/README.nl.md](docs/README.nl.md). Hindi quick start: [docs/README.hi.md](docs/README.hi.md).*
 
 ## What it does
+
+**New in 0.15 — in control**
+
+- **Stop and resume** (`studio_queue`) — stop a render at any moment and continue later, also after a crash. Finished files
+  and encoded parts are kept, and you see the time that is left.
+- **Open an edit from another editor** (`studio_import_timeline`) — OTIO, FCPXML, Final Cut Pro XML (Premiere, Resolve) and
+  EDL, with a list of everything that did not come along. Finish a cut elsewhere and bring it back as a new revision.
+- **Follow a subject** (`studio_track_subject`) — point at a face, a licence plate or a car once; a blur, pixelation or box
+  moves along, or the vertical crop keeps it in the picture. It reports where it is unsure.
+- **Protected shots** — press **P** and no tool, automatic edit or agent cuts, moves or removes that shot.
+- **Merge a copy** (`studio_merge_edits`) — let an agent try something in a copy while you edit, then bring it back.
+  Conflicts are named, and you choose.
+- **Frame-exact cuts, measured** — a third of all cut positions used to land one frame late. Now 0 of 6197 frames in the
+  [benchmark](BENCHMARKS.md), which you can run yourself. Why these five: [COMPETITION.md](COMPETITION.md). What is next:
+  [ROADMAP.md](ROADMAP.md).
 
 **New in 0.14 — watch and fix**
 
@@ -55,7 +70,7 @@ leaves your machine; originals are only read.
 - **Censor** (`studio_censor`) — words from a built-in list (English, Dutch) or your own are bleeped or muted, and
   starred in burned-in captions, SRT/VTT files and publish drafts. The ranges follow every later cut.
 - **Hide part of the picture** (`studio_redact`) — blur, pixelate or box a face, a licence plate or a name for part
-  of the edit. In the editor you drag and resize the area in the monitor. The area is fixed in the frame (no tracking).
+  of the edit. In the editor you drag and resize the area in the monitor. The area stays where you put it; to let it move along, see 0.15.
 - **Split screen and green screen** — a layer can take the left, right, top or bottom half of the picture, or lose
   its green or blue background; the monitor shows the key live.
 - **Sound as a waveform** — an audiogram for podcasts and voice clips, drawn in your accent colour (Audio tab).
@@ -237,11 +252,15 @@ The server binds to `127.0.0.1:32146` only (`GAME_TRAILER_STUDIO_PORT` to change
 ## Honest limits
 
 - Speech recognition only runs locally and needs the optional whisper.cpp install (or bring a transcript). No face
-  tracking (reframe follows measured motion), no generative video, no uploading or publishing.
+  recognition: reframe follows measured motion, or a subject you point at. The tracker compares pictures, so it can lose a
+  subject or swap look-alikes; check the result when privacy depends on it. No generative video, no uploading or publishing.
 - Energy, hook, highlights and Director mode use motion, loudness, scene changes, beats and words — not story or taste.
   Post texts in the publish pack are drafts built only from your own title, brief and call to action.
 - The browser preview approximates look, colour, text and transitions; the FFmpeg render is leading.
   Formats the browser cannot play (e.g. some MKV/HEVC) still edit fine; watch the rendered preview.
+- Timelines from and to other editors were tested with reference libraries and Apple's DTD, not inside Premiere, Resolve or
+  Final Cut Pro. Effects and grades of other editors do not come along.
+- Speed on NVIDIA cards has not been measured yet ([BENCHMARKS.md](BENCHMARKS.md)).
 - SDR / H.264 output; 4K is Lanczos upscaling, not AI detail.
 - Beta: not yet verified by many outside users. Bug reports are welcome as GitHub issues.
 
@@ -257,6 +276,7 @@ Thanks to everyone who has contributed: [@17302513901yh-lang](https://github.com
 
 ```bash
 node --test                                   # unit tests
+node tools/benchmark.mjs --quick              # speed, frame precision and sync on your machine
 node tools/verify-beta.mjs <new-dir-under-data-root>
 node tools/verify-director.mjs <new-dir-under-data-root>
 node tools/verify-director-ui.mjs <playwright/index.mjs> <chrome> <new-dir> <analysed-project-id>
@@ -270,4 +290,4 @@ node tools/verify-director07-ui.mjs <playwright/index.mjs> <chrome> <new-dir> <a
 
 MIT — see [LICENSE](LICENSE). Issues and pull requests are welcome; run `node --test` before sending one.
 
-[Changelog](CHANGELOG.md) · [Privacy](PRIVACY.md) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Agent guide (EN)](docs/AGENT-GUIDE.en.md) · [Agent guide (NL)](AGENT-GUIDE.md)
+[Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md) · [Benchmarks](BENCHMARKS.md) · [Research](COMPETITION.md) · [Privacy](PRIVACY.md) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [Agent guide (EN)](docs/AGENT-GUIDE.en.md) · [Agent guide (NL)](AGENT-GUIDE.md)

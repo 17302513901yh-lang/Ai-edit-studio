@@ -13,7 +13,9 @@ Start every diagnosis with `studio_doctor` (FFmpeg/ffprobe, encoder, data root, 
 | Code | Meaning | Do this |
 | --- | --- | --- |
 | `REVISION_CONFLICT` (409) | Someone (editor, other agent) saved first | `studio_get` → new `revision`, re-apply your change. `studio_diff` shows what changed. |
-| `ENGINE_BUSY` | One analysis/render at a time | Add `queue:true` to `studio_render`/`studio_auto_edit`, or `studio_wait {until:"idle"}`. Never busy-loop. |
+| `ENGINE_BUSY` | One analysis/render at a time | Add `queue:true` to `studio_render`/`studio_auto_edit`, or `studio_wait {until:"idle"}`. Never busy-loop. Stop a job with `studio_queue {action:"stop", projectId}`. |
+| status `stopped`, `interrupted` or `failed` | The job was stopped, the server closed, or FFmpeg failed | `studio_queue {action:"resume", projectId}` renders only what is missing. |
+| `SHOT_PROTECTED` | The user protected this shot | Leave it. Unlock with `{op:"set", clip, locked:false}` only when the user asks. |
 | `PROJECT_BUSY` | This project is running a job | `studio_wait {projectId, until:"idle"}`; `studio_queue {action:"list"}` to see the line. |
 | `NOT_ANALYZED` / `PLAN_REQUIRED` | No analysis or plan yet | `studio_analyze` → wait; or let `studio_auto_edit` do both. |
 | `ASR_UNAVAILABLE` / `ASR_MODEL_MISSING` | No local speech engine/model | Tell the user: `node cli.mjs speech-setup --model base` (Windows; macOS/Linux install whisper-cpp first, `ASR_SETUP_MANUAL`). Or import an SRT/VTT/JSON with `studio_transcript {action:"import"}`. Never invent a transcript. |

@@ -149,6 +149,13 @@ function parseRate(value) {
   return denominator ? numerator / denominator : 0;
 }
 
+/**
+ * Seek position for the picture at source second `t`. Times are stored in milliseconds, and half of all frame times
+ * round up (frame 68 at 30 fps is 2.26667 s → 2.267): FFmpeg then drops that frame and starts one late. Seeking a
+ * little over half a millisecond earlier lands on the frame that was meant and never on the one before it.
+ */
+export const pictureSeek = t => Math.max(0, Number(t) - 0.0006).toFixed(4);
+
 export async function probeMedia(file, tools = findFfmpegTools()) {
   let result;
   try {

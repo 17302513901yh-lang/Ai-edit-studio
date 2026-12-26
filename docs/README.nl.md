@@ -5,11 +5,26 @@ opslagpaden, `GAME_TRAILER_STUDIO_*`-instellingen en `Start-Game-Trailer-Studio.
 blijven ongewijzigd werken. CLI en agents accepteren ook een nog draaiende server
 met de oude naam. De GitHub-repository is niet hernoemd.
 
-## Director 0.14 — kijken en herstellen
+## Director 0.15 — zelf de baas
 
-De nieuwste versie: 68 tools voor agents (MCP, HTTP/OpenAPI, CLI) en dezelfde functies in de editor. Alles tussen 0.4.1
+De nieuwste versie: 71 tools voor agents (MCP, HTTP/OpenAPI, CLI) en dezelfde functies in de editor. Alles tussen 0.4.1
 en 0.12 (Director-modus, monteren via tekst, geanimeerde ondertitels, lange montages, muziek-engine, story-documenten)
 staat in de Engelse [README](../README.md) en de [changelog](../CHANGELOG.md).
+
+- **Stoppen en verdergaan** (`studio_queue`): stop een render op elk moment en ga later verder, ook na een crash. Wat klaar
+  is blijft bewaard en je ziet hoe lang het nog duurt.
+- **Een montage uit een ander programma openen** (`studio_import_timeline`): OTIO, FCPXML, Final Cut Pro XML (Premiere,
+  Resolve) en EDL, met een lijst van alles wat niet meekwam. Ook als nieuwe revisie van hetzelfde project.
+- **Een onderwerp volgen** (`studio_track_subject`): wijs een gezicht, kenteken of auto één keer aan. Een blur, pixels of een
+  blok beweegt mee, of de verticale uitsnede houdt het in beeld. De studio meldt waar hij twijfelt. Hij vergelijkt beeld
+  en herkent niemand: kijk het resultaat na als privacy ervan afhangt.
+- **Beschermde shots:** druk op **P** en geen enkele tool of agent knipt, verplaatst of verwijdert dat shot.
+- **Een kopie samenvoegen** (`studio_merge_edits`): laat een agent iets proberen in een kopie terwijl jij monteert, en haal
+  het daarna terug. Bij een conflict kies jij.
+- **Knippen op het juiste beeld:** een derde van de knipplekken viel één beeld te laat. In de [benchmark](../BENCHMARKS.md)
+  zijn het er nu 0 van de 6197.
+
+## Director 0.14 — kijken en herstellen
 
 - **De eindredactie van de render zelf** (`studio_watch`): een agent kan zijn eigen resultaat niet zien of horen, dus
   kijkt en luistert de studio mee. Elke tekst en een steekproef van de ondertitels worden opnieuw getekend precies
