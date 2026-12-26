@@ -1,6 +1,7 @@
 // Smart reframe: follows where the motion is inside a shot so a vertical/square crop keeps
 // the action in frame. Measured motion only (frame differences), not face or object recognition.
 import { spawn } from 'node:child_process';
+import { endWithJob, jobStopped } from './process.mjs';
 import { StudioError } from './paths.mjs';
 import { findFfmpegTools } from './ffmpeg.mjs';
 
@@ -14,14 +15,15 @@ function median(values) { if (!values.length) return null; const s = [...values]
 export function decodeFrames(file, start, duration, { tools = findFfmpegTools(), fps } = {}) {
   const rate = fps ?? clamp(80 / Math.max(0.5, duration), 1, 8);
   return new Promise((resolve, reject) => {
-    const child = spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-ss', start.toFixed(3), '-t', duration.toFixed(3), '-protocol_whitelist', 'file,pipe', '-threads', '2', '-i', file,
-      '-an', '-vf', `fps=${rate.toFixed(3)},scale=${W}:${H}:flags=area,format=gray`, '-f', 'rawvideo', 'pipe:1'], { windowsHide: true });
+    const child = endWithJob(spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-ss', start.toFixed(3), '-t', duration.toFixed(3), '-protocol_whitelist', 'file,pipe', '-threads', '2', '-i', file,
+      '-an', '-vf', `fps=${rate.toFixed(3)},scale=${W}:${H}:flags=area,format=gray`, '-f', 'rawvideo', 'pipe:1'], { windowsHide: true }));
     const chunks = []; let size = 0, err = '';
     const timer = setTimeout(() => { child.kill(); reject(new StudioError('REFRAME_TIMEOUT', 'Reading the shot took too long.')); }, 120_000);
     child.stdout.on('data', c => { chunks.push(c); size += c.length; if (size > W * H * 2000) child.kill(); });
     child.stderr.on('data', c => { err = (err + c).slice(-1500); });
     child.on('error', e => { clearTimeout(timer); reject(e); });
     child.on('close', () => {
+      if (child.stoppedByJob) { clearTimeout(timer); return reject(jobStopped()); }
       clearTimeout(timer);
       const buffer = Buffer.concat(chunks), frames = [];
       for (let o = 0; o + W * H <= buffer.length; o += W * H) frames.push(buffer.subarray(o, o + W * H));

@@ -1,6 +1,6 @@
 // Long-form editing helpers (pure): fit an edit to a length, search a project, build a rough cut
 // from a script, plan a multicam edit, and export EDL/FCPXML/OTIO/CSV/chapters/SRT/VTT.
-import { layout, totalDuration, mergeRanges, sectionSpans, applyOperations, LIMITS } from '../public/edit-ops.js';
+import { layout, totalDuration, mergeRanges, sectionSpans, applyOperations, coreClip, LIMITS } from '../public/edit-ops.js';
 import { curvesFor, clipEnergy, highlights } from '../public/insights.js';
 import { findFillers, findPauses, wordsInEdit, bare, joinWords, splitWords } from '../public/transcript.js';
 import { mapCaptions, toSrt, toVtt } from '../public/captions.js';
@@ -32,7 +32,7 @@ export function fitDuration({ clips, sources, transcripts = {}, target, protectH
   let state = { clips, options: {} };
   const operations = [], steps = [];
   const excess = () => totalDuration(state.clips) - target;
-  const isProtected = c => c.id === hookId || c.id === finaleId;
+  const isProtected = c => c.id === hookId || c.id === finaleId || c.locked === true;
   const inEdit = (si, r) => state.clips.filter(c => c.sourceIndex === si && !isProtected(c)).reduce((s, c) => s + Math.max(0, Math.min(c.end, r.end) - Math.max(c.start, r.start)) / (c.speed || 1), 0);
   const applyRanges = (si, rs, label) => {
     if (!rs.length) return;
@@ -90,7 +90,7 @@ export function fitDuration({ clips, sources, transcripts = {}, target, protectH
   // 5. Still too long (short edits): shorten the hook from its end and the finale from its start, so the
   //    opening moment and the last moment both stay.
   if (excess() > 0.3) {
-    const prot = layout(state.clips).filter(r => isProtected(r) && r.duration > 1.5);
+    const prot = layout(state.clips).filter(r => isProtected(r) && !r.locked && r.duration > 1.5);
     const room = prot.reduce((sum, r) => sum + (r.duration - 1.5), 0), need = excess(), ops = [];
     for (const r of prot) {
       const cut = Math.min(r.duration - 1.5, need * (r.duration - 1.5) / Math.max(room, 1e-6));
@@ -300,6 +300,7 @@ export function timecode(seconds, fps) {
   const f = Math.round(seconds * num / den), ff = f % base, s = Math.floor(f / base);
   return `${pad2(Math.floor(s / 3600))}:${pad2(Math.floor(s / 60) % 60)}:${pad2(s % 60)}:${pad2(ff)}`;
 }
+const used0 = (rows, layers) => [...new Set([...rows.map(r => r.sourceIndex), ...layers.map(o => o.sourceIndex)])].sort((a, b) => a - b);
 const xml = v => String(v ?? '').replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const fileUrl = f => `file://${f.startsWith('/') ? '' : '/'}${encodeURI(f.replaceAll('\\', '/')).replace(/[#?]/g, c => encodeURIComponent(c))}`;
 /** Chapters shared by the chapters export and the MP4 render: sections first, else labelled markers.
@@ -389,20 +390,41 @@ export function exportTimeline({ format, clips, sources, options = {}, name = 'E
     options.music ? { file: options.music, name: 'Music', at: 0, trim: Number(options.musicTrimStart) || 0 } : null,
   ].filter(x => x && x.at < total).map(x => ({ ...x, duration: total - x.at }));
   const frames = s => Math.round(s * num / den); // integer rates keep den = 1, so nothing changes there
+  // B-roll and picture-in-picture layers become clips above the main track; layers that overlap get their own lane.
+  const layers = (options.overlays ?? []).filter(o => sources[o.sourceIndex] && o.at < total).sort((x, y) => x.at - y.at).map(o => ({ ...o, duration: Math.min(o.end - o.start, total - o.at) }));
+  { const ends = []; for (const o of layers) { let lane = ends.findIndex(e => e <= o.at + 1e-6); if (lane < 0) lane = ends.length; ends[lane] = o.at + o.duration; o.lane = lane + 1; } }
+  const warnings = [
+    ...(rows.some(r => r.transition && !['cut', 'fade'].includes(r.transition)) ? ['Transitions other than a dissolve are written as a dissolve of the same length (their name is kept).'] : []),
+    ...(layers.some(o => o.mode !== 'full') ? ['Picture-in-picture and split-screen layers are written as full-frame clips above the edit: set their size and place in the other editor.'] : []),
+    ...(rows.some(r => r.framing === 'fill' || r.mirror || ['brightness', 'contrast', 'saturation', 'temperature', 'sharpen', 'denoise', 'stabilize'].some(k => r[k])) || options.lut || (options.look && options.look !== 'neutral') ? ['Crops, zooms, colour and effects stay behind; this is the cut, not the grade.'] : []),
+  ];
   if (format === 'fcpxml') {
-    const used = [...new Set(rows.map(r => r.sourceIndex))];
-    const assets = used.map(i => { const s = sources[i]; return `    <asset id="a${i}" name="${xml(s.name)}" start="0s" duration="${frames(s.duration) * den}/${num}s" hasVideo="1" hasAudio="${s.hasAudio ? 1 : 0}" format="r1"><media-rep kind="original-media" src="${xml(fileUrl(s.file))}"/></asset>`; }).join('\n');
+    const time = f => `${f * den}/${num}s`;
+    const used = [...new Set([...rows.map(r => r.sourceIndex), ...layers.map(o => o.sourceIndex)])];
+    const assets = used.map(i => { const s = sources[i]; return `    <asset id="a${i}" name="${xml(s.name)}" start="0s" duration="${time(frames(s.duration))}" hasVideo="1" hasAudio="${s.hasAudio ? 1 : 0}" format="r1"><media-rep kind="original-media" src="${xml(fileUrl(s.file))}"/></asset>`; }).join('\n');
     const w = sources[used[0]]?.video?.width ?? 1920, h = sources[used[0]]?.video?.height ?? 1080;
-    const spine = rows.map(r => {
-      const off = frames(r.visibleStart), dur = Math.max(1, frames(r.visibleEnd) - off), st = frames(r.start + (r.visibleStart - r.timelineStart) * (r.speed || 1));
-      const speed = (r.speed ?? 1) !== 1 ? `<timeMap><timept time="0s" value="0s" interp="linear"/><timept time="${dur * den}/${num}s" value="${Math.round(dur * r.speed) * den}/${num}s" interp="linear"/></timeMap>` : '';
-      const mute = r.gain === 0 ? '<adjust-volume amount="-96dB"/>' : '';
-      const connected = r.index === 0 ? extra.map((x, k) => `<asset-clip ref="x${k}" lane="-${k + 1}" name="${xml(x.name)}" offset="${(st + frames(x.at)) * den}/${num}s" start="${frames(x.trim) * den}/${num}s" duration="${frames(x.duration) * den}/${num}s" audioRole="${k || !options.narration ? 'music' : 'dialogue'}"/>`).join('') : '';
-      return `          <asset-clip ref="a${r.sourceIndex}" name="${xml(r.label || sources[r.sourceIndex]?.name)}" offset="${off * den}/${num}s" start="${st * den}/${num}s" duration="${dur * den}/${num}s">${speed}${mute}${connected}</asset-clip>`;
+    const marks = [...(options.markers ?? [])].sort((x, y) => x.time - y.time), texts = options.texts ?? [];
+    const within = (r, last) => t => t >= r.visibleStart - 1e-6 && (t < r.visibleEnd - 1e-6 || (last && t <= r.visibleEnd + 1e-6));
+    const spine = rows.map((r, i) => {
+      const speed = r.speed || 1, off = frames(r.visibleStart), dur = Math.max(1, frames(r.visibleEnd) - off);
+      // `start` counts in the clip's own (re-timed) time: with a time map that is the source second divided by the speed.
+      const st = frames((r.start + (r.visibleStart - r.timelineStart) * speed) / speed), local = t => st + frames(t) - off;
+      const media = frames(sources[r.sourceIndex]?.duration ?? r.end), retimed = Math.round(media / speed);
+      const map = speed !== 1 ? `<timeMap><timept time="0s" value="0s" interp="linear"/><timept time="${time(retimed)}" value="${time(media)}" interp="linear"/></timeMap>` : '';
+      const gain = r.gain ?? 1, volume = gain === 1 ? '' : `<adjust-volume amount="${gain === 0 ? '-96' : (20 * Math.log10(gain)).toFixed(2)}dB"/>`;
+      const inside = within(r, i === rows.length - 1);
+      const connected = [
+        ...(i === 0 ? extra.map((x, k) => `<asset-clip ref="x${k}" lane="-${k + 1}" name="${xml(x.name)}" offset="${time(st + frames(x.at))}" start="${time(frames(x.trim))}" duration="${time(frames(x.duration))}" audioRole="${k || !options.narration ? 'music' : 'dialogue'}"/>`) : []),
+        ...layers.filter(o => inside(o.at)).map(o => `<asset-clip ref="a${o.sourceIndex}" lane="${o.lane}" name="${xml(sources[o.sourceIndex].name)}" offset="${time(local(o.at))}" start="${time(frames(o.start))}" duration="${time(Math.max(1, frames(o.at + o.duration) - frames(o.at)))}">${sources[o.sourceIndex].hasAudio && (o.gain ?? 0) !== 1 ? `<adjust-volume amount="${o.gain ? (20 * Math.log10(o.gain)).toFixed(2) : '-96'}dB"/>` : ''}</asset-clip>`),
+        ...marks.filter(m => inside(m.time)).map(m => `<marker start="${time(local(m.time))}" duration="${time(1)}" value="${xml(m.label || 'Marker')}"/>`),
+      ].join('');
+      // A dissolve sits on the edit point and takes no time of its own.
+      const half = Math.round(r.overlapIn / 2 * num / den), from = off - half, length = 2 * half; // centred on the cut, in whole frames
+      const transition = r.overlapIn > 0 && length > 0 ? `          <transition name="${r.transition === 'fade' ? 'Cross Dissolve' : xml(`Cross Dissolve (${r.transition})`)}" offset="${time(from)}" duration="${time(length)}"/>\n` : '';
+      return `${transition}          <asset-clip ref="a${r.sourceIndex}" name="${xml(r.label || sources[r.sourceIndex]?.name)}" offset="${time(off)}" start="${time(st)}" duration="${time(dur)}">${map}${volume}${connected}</asset-clip>`;
     }).join('\n');
-    const extraAssets = extra.map((x, k) => `\n    <asset id="x${k}" name="${xml(x.name)}" start="0s" duration="${frames(x.trim + x.duration) * den}/${num}s" hasAudio="1" audioSources="1" audioChannels="2"><media-rep kind="original-media" src="${xml(fileUrl(x.file))}"/></asset>`).join('');
-    const totalFrames = frames(total);
-    const markers = (options.markers ?? []).map(m => `          <marker start="${frames(m.time) * den}/${num}s" duration="${den}/${num}s" value="${xml(m.label)}"/>`).join('\n');
+    const extraAssets = extra.map((x, k) => `\n    <asset id="x${k}" name="${xml(x.name)}" start="0s" duration="${time(frames(x.trim + x.duration))}" hasAudio="1" audioSources="1" audioChannels="2"><media-rep kind="original-media" src="${xml(fileUrl(x.file))}"/></asset>`).join('');
+    if (texts.length) warnings.push(`${texts.length} on-screen text(s) are not written: Final Cut titles need a template. Export as OTIO to keep them for a later import here.`);
     const content = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE fcpxml>
 <fcpxml version="1.9">
@@ -413,31 +435,38 @@ ${assets}${extraAssets}
   <library>
     <event name="AI Edit Studio">
       <project name="${xml(name)}">
-        <sequence format="r1" duration="${totalFrames * den}/${num}s" tcStart="0s" tcFormat="${df ? 'DF' : 'NDF'}">
+        <sequence format="r1" duration="${time(frames(total))}" tcStart="0s" tcFormat="${df ? 'DF' : 'NDF'}">
           <spine>
 ${spine}
           </spine>
-${markers}
         </sequence>
       </project>
     </event>
   </library>
 </fcpxml>
 `;
-    return { extension: 'fcpxml', mime: 'application/xml', content };
+    return { extension: 'fcpxml', mime: 'application/xml', content, warnings };
   }
   if (format === 'otio') {
     const rate = num / den;
     const rt = s => ({ OTIO_SCHEMA: 'RationalTime.1', rate, value: frames(s) });
     const tr = (a, d) => ({ OTIO_SCHEMA: 'TimeRange.1', start_time: rt(a), duration: rt(d) });
-    const clipItems = rows.map(r => ({
-      OTIO_SCHEMA: 'Clip.2', name: r.label || sources[r.sourceIndex]?.name || 'clip', metadata: { aiEditStudio: { id: r.id, speed: r.speed ?? 1, transition: r.transition ?? 'cut' } },
-      source_range: tr(r.start + (r.visibleStart - r.timelineStart) * (r.speed || 1), (r.visibleEnd - r.visibleStart) * (r.speed || 1)),
-      media_references: { DEFAULT_MEDIA: { OTIO_SCHEMA: 'ExternalReference.1', target_url: fileUrl(sources[r.sourceIndex]?.file ?? ''), available_range: tr(0, sources[r.sourceIndex]?.duration ?? 0) } },
-      active_media_reference_key: 'DEFAULT_MEDIA', effects: [], markers: [], enabled: true,
-    }));
-    // A transition sits between two clips and takes no track time: each side uses half the overlap, in whole frames.
     const rtFrames = value => ({ OTIO_SCHEMA: 'RationalTime.1', rate, value });
+    const media = i => ({ DEFAULT_MEDIA: { OTIO_SCHEMA: 'ExternalReference.1', target_url: fileUrl(sources[i]?.file ?? ''), available_range: tr(0, sources[i]?.duration ?? 0) } });
+    const clipItems = rows.map(r => {
+      const speed = r.speed || 1;
+      return {
+        OTIO_SCHEMA: 'Clip.2', name: r.label || sources[r.sourceIndex]?.name || 'clip',
+        // The exact shot, for an import back into AI Edit Studio; other editors keep it without using it.
+        metadata: { aiEditStudio: { id: r.id, speed, transition: r.transition ?? 'cut', clip: coreClip(r) } },
+        // source_range is what the clip takes on the track. A speed change is a LinearTimeWarp and does not change
+        // that length: writing source seconds here made every re-timed shot too long and pushed the rest late.
+        source_range: { OTIO_SCHEMA: 'TimeRange.1', start_time: rt(r.start + (r.visibleStart - r.timelineStart) * speed), duration: rtFrames(frames(r.visibleEnd) - frames(r.visibleStart)) },
+        media_references: media(r.sourceIndex), active_media_reference_key: 'DEFAULT_MEDIA',
+        effects: speed !== 1 ? [{ OTIO_SCHEMA: 'LinearTimeWarp.1', name: `${speed}x`, effect_name: 'LinearTimeWarp', time_scalar: speed, metadata: {} }] : [], markers: [], enabled: true,
+      };
+    });
+    // A transition sits between two clips and takes no track time: each side uses half the overlap, in whole frames.
     const children = [];
     let headUsed = 0; // frames the transition before the previous clip already takes from that clip
     rows.forEach((r, i) => {
@@ -452,12 +481,25 @@ ${markers}
       headUsed = cut ? outFrames : 0;
       children.push(clipItems[i]);
     });
-    const doc = { OTIO_SCHEMA: 'Timeline.1', name, global_start_time: rt(0), metadata: {},
-      tracks: { OTIO_SCHEMA: 'Stack.1', name: 'tracks', children: [{ OTIO_SCHEMA: 'Track.1', name: 'V1', kind: 'Video', children, markers: (options.markers ?? []).map(m => ({ OTIO_SCHEMA: 'Marker.2', name: m.label ?? '', marked_range: tr(m.time, 0), color: (m.color ?? 'yellow').toUpperCase() })) },
-        ...extra.map((x, k) => ({ OTIO_SCHEMA: 'Track.1', name: `A${k + 1} ${x.name}`, kind: 'Audio', markers: [], children: [
-          ...(x.at > 0 ? [{ OTIO_SCHEMA: 'Gap.1', name: '', source_range: tr(0, x.at) }] : []),
-          { OTIO_SCHEMA: 'Clip.2', name: x.name, source_range: tr(x.trim, x.duration), media_references: { DEFAULT_MEDIA: { OTIO_SCHEMA: 'ExternalReference.1', target_url: fileUrl(x.file), available_range: null } }, active_media_reference_key: 'DEFAULT_MEDIA', effects: [], markers: [], enabled: true }] }))] } };
-    return { extension: 'otio', mime: 'application/json', content: JSON.stringify(doc, null, 2) };
+    const track = (trackName, kind, items, markers = []) => ({ OTIO_SCHEMA: 'Track.1', name: trackName, kind, children: items, markers });
+    const gap = n => ({ OTIO_SCHEMA: 'Gap.1', name: '', source_range: { OTIO_SCHEMA: 'TimeRange.1', start_time: rtFrames(0), duration: rtFrames(n) } });
+    const lanes = [...new Set(layers.map(o => o.lane))].sort((x, y) => x - y).map(lane => {
+      const items = []; let at = 0;
+      for (const o of layers.filter(x => x.lane === lane)) {
+        const from = frames(o.at), length = Math.max(1, frames(o.at + o.duration) - from), { lane: _l, duration: _d, ...own } = o;
+        if (from > at) items.push(gap(from - at));
+        items.push({ OTIO_SCHEMA: 'Clip.2', name: sources[o.sourceIndex].name, metadata: { aiEditStudio: { overlay: own } }, source_range: { OTIO_SCHEMA: 'TimeRange.1', start_time: rt(o.start), duration: rtFrames(length) },
+          media_references: media(o.sourceIndex), active_media_reference_key: 'DEFAULT_MEDIA', effects: [], markers: [], enabled: true });
+        at = Math.max(at, from) + length;
+      }
+      return track(`V${lane + 1}`, 'Video', items);
+    });
+    const doc = { OTIO_SCHEMA: 'Timeline.1', name, global_start_time: rt(0), metadata: { aiEditStudio: { version: 1, fps, options, sources: used0(rows, layers).map(i => ({ index: i, name: sources[i].name, file: sources[i].file })) } },
+      tracks: { OTIO_SCHEMA: 'Stack.1', name: 'tracks', children: [track('V1', 'Video', children, (options.markers ?? []).map(m => ({ OTIO_SCHEMA: 'Marker.2', name: m.label ?? '', marked_range: tr(m.time, 0), color: (m.color ?? 'yellow').toUpperCase() }))), ...lanes,
+        ...extra.map((x, k) => track(`A${k + 1} ${x.name}`, 'Audio', [
+          ...(x.at > 0 ? [gap(frames(x.at))] : []),
+          { OTIO_SCHEMA: 'Clip.2', name: x.name, metadata: { aiEditStudio: { role: x.name === 'Music' ? 'music' : 'narration' } }, source_range: tr(x.trim, x.duration), media_references: { DEFAULT_MEDIA: { OTIO_SCHEMA: 'ExternalReference.1', target_url: fileUrl(x.file), available_range: null } }, active_media_reference_key: 'DEFAULT_MEDIA', effects: [], markers: [], enabled: true }]))] } };
+    return { extension: 'otio', mime: 'application/json', content: JSON.stringify(doc, null, 2), warnings };
   }
   throw new Error('format: edl, fcpxml, otio, csv, chapters, srt or vtt.');
 }

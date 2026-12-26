@@ -1,10 +1,28 @@
 import { spawn } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { StringDecoder } from 'node:string_decoder';
 
 import { StudioError } from './paths.mjs';
 
 const DEFAULT_OUTPUT_LIMIT = 4 * 1024 * 1024;
 const DEFAULT_LINE_LIMIT = 256 * 1024;
+
+/**
+ * Stopping a job. Everything a job starts (`runInJob`) sees the job's AbortSignal, however deep in the call
+ * tree, so a stop reaches every FFmpeg process of the job without passing a signal through each function.
+ */
+const jobScope = new AsyncLocalStorage();
+export function runInJob(signal, task) { return jobScope.run({ signal }, task); }
+export function jobSignal() { return jobScope.getStore()?.signal; }
+export function jobStopped() { return new StudioError('JOB_STOPPED', 'This job was stopped.'); }
+/** For the few places that spawn FFmpeg themselves: end the child when the job is stopped (`child.stoppedByJob`: its output is cut off, do not use it). */
+export function endWithJob(child) {
+  const signal = jobSignal();
+  if (!signal) return child;
+  const end = () => { child.stoppedByJob = true; if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); };
+  if (signal.aborted) end(); else { signal.addEventListener('abort', end, { once: true }); child.once('close', () => signal.removeEventListener('abort', end)); }
+  return child;
+}
 
 function assertInvocation(executable, args) {
   if (typeof executable !== 'string' || executable.trim() === '' || executable.includes('\0')) {
@@ -206,6 +224,8 @@ export function runProcess(executable, args, options = {}) {
   }
 
   const startedAt = Date.now();
+  const stopSignal = jobSignal();
+  if (stopSignal?.aborted) return Promise.reject(jobStopped());
   let child;
   try {
     child = spawnProcess(executable, args, options);
@@ -271,9 +291,11 @@ export function runProcess(executable, args, options = {}) {
       stop();
     });
 
+    stopSignal?.addEventListener('abort', stop, { once: true });
     const finish = (error, result) => {
       if (settled) return;
       settled = true;
+      stopSignal?.removeEventListener('abort', stop);
       if (timeoutHandle) clearTimeout(timeoutHandle);
       if (forceKillHandle) clearTimeout(forceKillHandle);
       if (error) reject(error);
@@ -304,7 +326,9 @@ export function runProcess(executable, args, options = {}) {
         durationMs: Date.now() - startedAt,
       };
 
-      if (callbackError) {
+      if (stopSignal?.aborted && (code !== 0 || signal)) {
+        finish(jobStopped());
+      } else if (callbackError) {
         finish(
           new StudioError('A process line callback failed.', {
             code: 'PROCESS_CALLBACK_FAILED',

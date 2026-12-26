@@ -9,17 +9,22 @@ import { analyzeFiles } from './analyze.mjs';
 import { probeMedia, probeAudio, probeStill, findFfmpegTools } from './ffmpeg.mjs';
 import { renderTrailer, renderStems, ensureSfxLibrary, filterPath, PREVIEW_SIZES, audioWindows } from './render.mjs';
 import { quietRanges, BUILTIN_LUTS, cubeText, validateCube, autoTarget, colorCorrection, averageStats, musicFitPlan, SFX, autoSfx, normalizeSfx, audioRepairAdvice, normalizeAudioRepair, levelMatch, emphasisTimes, autoBrollPlan } from './polish.mjs';
-import { runProcess } from './process.mjs';
+import { runProcess, runInJob, jobSignal } from './process.mjs';
 import { proposeSilenceCuts } from './silence.mjs';
 import { normalizeOptions, validateClips, proposeEdit, EXPORT_PRESETS, DEFAULT_EXPORT_FORMATS, MAX_EXPORT_FORMATS, validateCaptionSources, validateOverlaySources, previewShape } from './editing.mjs';
-import { applyOperations, coreClips, diffEdits, EditError, LIMITS, layout, overlapOf } from '../public/edit-ops.js';
+import { applyOperations, brokenProtection, protectionError, coreClips, diffEdits, EditError, LIMITS, layout, clipAt, interpolateKeys, overlapOf } from '../public/edit-ops.js';
 import { analyzeMusicFile, timelineBeats } from './beats.mjs';
 import { reviewEdit, describeTimeline, curvesFor, highlights as findHighlights, hookScore } from '../public/insights.js';
 import { templateOptions } from './templates.mjs';
+import { parseTimeline, buildFromTimeline, framesOfTimecode, mediaKey, pathOfUrl } from './timeline-import.mjs';
+import { mergeEdits } from './merge.mjs';
+import { decodeTrackFrames, trackBox, normalizeTracks, MAX_TRACKS } from './track.mjs';
 import { parseSrt, parseSrtCues, parseVtt, parseVttCues } from '../public/captions.js';
 import { buildAutoEdit, PLATFORMS } from './autoedit.mjs';
 import { transcribeFile, speechStatus, parseWhisperJson } from './transcribe.mjs';
 import { normalizeWords, wordsFromSegments, findFillers, wordRanges, findPauses, matchPhrase, wordsInEdit, captionsFromEdit, transcriptText } from '../public/transcript.js';
+import { framingAt } from './track.mjs';
+import { normalizeTransform } from './finishing.mjs';
 import { decodeFrames, motionTrack, focusFromTrack, reframeOperations, ASPECTS } from './reframe.mjs';
 import { buildPublishPack } from './publish.mjs';
 import { listBrands, saveBrand, getBrand, readBrandSnapshot, brandOptions, brandRenderOptions } from './brand.mjs';
@@ -50,6 +55,8 @@ const active = new Set(['analyzing', 'rendering', 'previewing']);
 const ACTIVE = active;
 const cache = new Map();
 let busy = false;
+/** The job that holds the engine slot: { projectId, kind, controller, startedAt }. */
+let running = null;
 const idPattern = /^[0-9a-f-]{36}$/;
 function folder(id) {
   if (!idPattern.test(id)) throw new StudioError('PROJECT_NOT_FOUND', 'Invalid project.');
@@ -63,8 +70,15 @@ function publicProject(project) {
   const analyzed = project.sources.some(s => s.motion?.length || s.audio?.length);
   const music = project.musicAnalysis && project.musicAnalysis.file === project.options.music
     ? { bpm: project.musicAnalysis.bpm, confidence: project.musicAnalysis.confidence, beatCount: project.musicAnalysis.beats.length, duration: project.musicAnalysis.duration } : null;
-  return { ...project, analyzed, musicAnalysis: undefined, music, queued: queue.filter(j => j.projectId === project.id).map(j => ({ id: j.id, kind: j.kind, position: queue.indexOf(j) + 1 })),
+  return { ...project, analyzed, musicAnalysis: undefined, music, ...(project.job ? { job: jobView(project) } : {}), queued: queue.filter(j => j.projectId === project.id).map(j => ({ id: j.id, kind: j.kind, position: queue.indexOf(j) + 1 })),
     sources: project.sources.map(s => ({ ...s, motion: undefined, audio: undefined, scenes: undefined, black: undefined, strip: stripLayout(s.duration) })) };
+}
+/** The last job of a project, with an estimate of the time left while it runs (measured pace so far, not a promise). */
+function jobView(project) {
+  const { job } = project;
+  if (!active.has(project.status) || running?.projectId !== project.id) return job;
+  const elapsed = (Date.now() - running.startedAt) / 1000, p = Number(project.progress) || 0;
+  return { ...job, elapsedSeconds: Math.round(elapsed), etaSeconds: p >= 3 && p < 100 && elapsed >= 2 ? Math.max(1, Math.round(elapsed * (100 - p) / p)) : null };
 }
 const author = value => String(value ?? '').replace(/[^\p{L}\p{N} ._:@-]/gu, '').trim().slice(0, 40) || 'editor';
 function editState(project) { return { clips: project.plan ? coreClips(project.plan.clips) : [], options: { ...project.options } }; }
@@ -102,7 +116,8 @@ export async function getProject(id) {
   if (record.plan?.clips?.some(c => !c.id)) { try { record.plan = { ...record.plan, ...validateClips(record.plan.clips, record.sources), style: record.plan.style }; } catch { /* keep legacy plan untouched */ } }
   if (active.has(record.status)) {
     record.status = 'interrupted';
-    record.message = 'Interrupted by a restart. Analyze or export again; existing exports are kept.';
+    record.message = 'Interrupted by a restart. Existing exports are kept. Continue with studio_queue {action:"resume"}, or start again.';
+    if (record.job?.status === 'running') Object.assign(record.job, { status: 'interrupted', finishedAt: new Date().toISOString() });
     closeStaleWatch(record);
     await persist(record);
   }
@@ -155,21 +170,27 @@ async function checkedOptions(value) {
   if (opts.lut) opts.lut = (await checkedFile(opts.lut, ['.cube'], 64 * 1024 ** 2)).file;
   return opts;
 }
-export async function createProject(request) {
+/** A checked local file → a source record (read only: the file is linked, never copied or changed). */
+async function linkSource(file) {
+  if (isStillFile(file.file) && file.size > 64 * 1024 ** 2) throw new StudioError('INVALID_MEDIA', 'An image may be at most 64 MiB.');
+  const info = isStillFile(file.file) ? await probeStill(file.file, findFfmpegTools(), STILL_SECONDS) : await probeMedia(file.file);
+  if (info.duration > LIMITS.sourceSeconds) throw new StudioError('MEDIA_TOO_LONG', `A source file may be at most ${LIMITS.sourceSeconds / 3600} hours long.`);
+  if (['smpte2084', 'arib-std-b67'].includes(info.video.colorTransfer)) {
+    throw new StudioError('HDR_NOT_SUPPORTED', 'Use an SDR export for this beta. HDR tone mapping has not been validated yet.');
+  }
+  return { ...info, ...file, name: path.basename(file.file), hasAudio: Boolean(info.audio), audioStream: info.audio, audio: [], black: [], motion: [], scenes: [] };
+}
+export async function createProject(request, { repeats = false } = {}) {
   await ensureDataRoot(2 * 1024 ** 3);
   const inputs = request.inputs ?? (request.input ? [request.input] : []);
   if (!Array.isArray(inputs) || !inputs.length || inputs.length > LIMITS.sources) throw new StudioError('INVALID_INPUT', `Choose 1 to ${LIMITS.sources} video files.`);
   const sources = [];
   for (const input of inputs) {
     const file = await checkedFile(input, [...MEDIA_EXTENSIONS, ...STILL_EXTENSIONS]);
-    if (isStillFile(file.file) && file.size > 64 * 1024 ** 2) throw new StudioError('INVALID_MEDIA', 'An image may be at most 64 MiB.');
-    if (sources.some(s => s.file.toLowerCase() === file.file.toLowerCase())) continue;
-    const info = isStillFile(file.file) ? await probeStill(file.file, findFfmpegTools(), STILL_SECONDS) : await probeMedia(file.file);
-    if (info.duration > LIMITS.sourceSeconds) throw new StudioError('MEDIA_TOO_LONG', `A source file may be at most ${LIMITS.sourceSeconds / 3600} hours long.`);
-    if (['smpte2084', 'arib-std-b67'].includes(info.video.colorTransfer)) {
-      throw new StudioError('HDR_NOT_SUPPORTED', 'Use an SDR export for this beta. HDR tone mapping has not been validated yet.');
-    }
-    sources.push({ ...info, ...file, name: path.basename(file.file), hasAudio: Boolean(info.audio), audioStream: info.audio, audio: [], black: [], motion: [], scenes: [] });
+    // The same file twice is one source, unless the edit really uses the same footage twice (timeline import).
+    if (!repeats && sources.some(s => s.file.toLowerCase() === file.file.toLowerCase())) continue;
+    const known = sources.find(s => s.file === file.file);
+    sources.push(known ? structuredClone(known) : await linkSource(file));
   }
   const template = request.template ? templateOptions(String(request.template)) : null;
   if (request.template && !template) throw new StudioError('INVALID_TEMPLATE', 'Unknown template.');
@@ -187,7 +208,13 @@ export async function createProject(request) {
   cache.set(project.id, project);
   return publicProject(project);
 }
-export async function saveProject(id, request) {
+const studioEditError = e => new StudioError(e.code, e.message);
+/** Tools that build a whole new edit refuse to throw away protected shots. */
+function refuseWithProtected(project, what) {
+  const kept = (project.plan?.clips ?? []).filter(c => c.locked);
+  if (kept.length) throw new StudioError('SHOT_PROTECTED', `${what} builds a new edit and would drop ${kept.length} protected shot(s) (${kept.slice(0, 5).map(c => c.label || c.id).join(', ')}). Do it on a copy (studio_duplicate), or ask the user and unlock them first: {op:"set", clips:[…], locked:false}.`);
+}
+export async function saveProject(id, request, { restoring = false } = {}) {
   const project = await getProject(id);
   if (active.has(project.status)) throw new StudioError('PROJECT_BUSY', 'Wait until this production has finished.');
   if (request.revision !== project.revision) throw new StudioError('REVISION_CONFLICT', 'Project changed elsewhere. Reload it before saving.');
@@ -197,6 +224,12 @@ export async function saveProject(id, request) {
   if (active.has(project.status)) throw new StudioError('PROJECT_BUSY', 'This production is now in progress.');
   if (request.revision !== project.revision) throw new StudioError('REVISION_CONFLICT', 'Project changed elsewhere. Reload it.');
   const plan = request.clips ? validateClips(request.clips, project.sources) : project.plan;
+  if (request.clips && !restoring && project.plan) {
+    // `locked:false` on a shot in the new list is the unlock; a shot that lost its flag by accident keeps it.
+    const released = new Set([...request.clips.filter(c => c.locked === false).map(c => c.id), ...(Array.isArray(request.released) ? request.released : [])]), broken = brokenProtection(project.plan.clips, plan.clips, released);
+    if (broken.length) throw studioEditError(protectionError(broken));
+    for (const c of plan.clips) if (!released.has(c.id) && project.plan.clips.some(o => o.id === c.id && o.locked)) c.locked = true;
+  }
   if (plan) plan.style = project.plan?.style ?? options.style;
   const before = editState(project);
   Object.assign(project, { options, plan, revision: project.revision + 1, status: 'draft', progress: 0, message: 'Changes saved.' });
@@ -212,7 +245,7 @@ async function validateSourceState(project) {
     }
   }
 }
-async function operation(id, phase, task, expectedRevision) {
+async function operation(id, phase, task, expectedRevision, job = { kind: phase }) {
   if (busy) throw new StudioError('ENGINE_BUSY', 'An analysis or render is already running. Wait until it has finished.');
   const project = await getProject(id);
   if (active.has(project.status)) throw new StudioError('PROJECT_BUSY', 'This production is already in progress.');
@@ -220,24 +253,96 @@ async function operation(id, phase, task, expectedRevision) {
   if (expectedRevision !== undefined && project.revision !== expectedRevision) throw new StudioError('REVISION_CONFLICT', 'Project changed; load the current revision.');
   if (busy || active.has(project.status)) throw new StudioError('ENGINE_BUSY', 'An analysis or render is already running.');
   busy = true;
+  const controller = new AbortController(), { queue: _q, revision: _r, ...jobRequest } = job.request ?? {};
   delete project.errorCode; delete project.errorDetail;
+  project.job = { id: randomUUID(), kind: job.kind, status: 'running', revision: project.revision, startedAt: new Date().toISOString(), ...(job.request ? { request: jobRequest } : {}), ...(job.resumedFrom ? { resumedFrom: job.resumedFrom } : {}) };
   Object.assign(project, { status: phase, progress: 0, message: phase === 'analyzing' ? 'Analyzing scenes and motion…' : 'Preparing render…' });
-  try { await persist(project); } catch (e) { busy = false; throw e; }
+  running = { projectId: id, kind: job.kind, controller, startedAt: Date.now() };
+  try { await persist(project); } catch (e) { busy = false; running = null; throw e; }
   void Promise.resolve().then(async () => {
     try {
-      await task(project);
+      await runInJob(controller.signal, () => task(project));
+      if (controller.signal.aborted) throw jobStoppedError();
       await validateSourceState(project);
-      project.status = 'ready'; project.progress = 100;
+      project.status = 'ready'; project.progress = 100; project.job.status = 'done';
     } catch (error) {
+      if (controller.signal.aborted) {
+        // A stop is a choice, not an error: no error code, everything that was finished stays.
+        Object.assign(project, { status: 'stopped', message: stoppedMessage(project) });
+        project.job.status = 'stopped';
+        return;
+      }
+      project.job.status = 'failed';
       project.status = 'failed'; project.message = error.message; project.errorCode = error.code ?? 'FAILED';
       project.errorDetail = String(error.cause?.details?.stderr ?? error.details?.stderr ?? '').slice(-6000);
     } finally {
-      busy = false;
+      busy = false; running = null; project.job.finishedAt = new Date().toISOString();
       await persist(project).catch(() => { project.message = 'Project state could not be saved; check the disk.'; });
       setImmediate(runQueue);
     }
   });
   return publicProject(project);
+}
+const jobStoppedError = () => new StudioError('JOB_STOPPED', 'This job was stopped.');
+const JOB_NAMES = { export: 'Render', range: 'Range render', analyze: 'Analysis', transcribe: 'Transcription', 'auto-edit': 'Auto-edit', watch: 'Finish loop', proxies: 'Proxies', stabilize: 'Shake measurement', compare: 'Comparison' };
+/** Formats of a stopped render that are still to do: finished files of the same revision are not made again. */
+function remainingFormats(project, job = project.job) {
+  const done = new Set(project.exports.filter(e => e.revision === job.revision && e.createdAt >= (job.firstStartedAt ?? job.startedAt)).map(e => e.format));
+  return (job.request?.formats ?? DEFAULT_EXPORT_FORMATS).filter(f => !done.has(f));
+}
+function stoppedMessage(project) {
+  const { job } = project, name = JOB_NAMES[job.kind] ?? 'Job';
+  if (job.kind !== 'export' || job.request?.preview) return `${name} stopped. Nothing you had is lost.`;
+  const all = job.request?.formats ?? DEFAULT_EXPORT_FORMATS, left = remainingFormats(project);
+  return `Render stopped: ${all.length - left.length} of ${all.length} file(s) finished and kept.${left.length ? ' Resume makes the rest.' : ''}`;
+}
+/** Stop the running job of a project (or the running job, whatever its project). Finished files and cached segments stay. */
+export async function stopJob(id = null) {
+  if (id) await getProject(id);
+  if (!running || (id && running.projectId !== id)) {
+    const waiting = id ? queue.find(j => j.projectId === id) : null;
+    if (waiting) return { stopped: false, ...cancelQueued(waiting.id), project: publicProject(await getProject(id)), note: 'The job was still waiting in the queue; it was taken out.' };
+    throw new StudioError('NOTHING_RUNNING', id ? 'No job of this project is running or waiting.' : 'No job is running.');
+  }
+  const job = running, project = await getProject(job.projectId);
+  job.controller.abort();
+  project.message = `${JOB_NAMES[job.kind] ?? 'Job'}: stopping…`; emitProject(project);
+  for (let i = 0; i < 100 && running === job; i++) await new Promise(resolve => setTimeout(resolve, 100));
+  const settled = running !== job, resumable = settled && RESUMABLE.has(project.job?.kind) && project.status === 'stopped';
+  return { stopped: settled, project: publicProject(project), resumable, ...(resumable ? { next: `studio_queue {action:"resume", projectId:"${project.id}"} continues with what is left.` } : settled ? {} : { next: 'FFmpeg is still closing; studio_wait until idle.' }) };
+}
+const RESUMABLE = new Set(['export', 'range', 'analyze', 'transcribe']);
+/**
+ * Continue a job that was stopped, cut off by a restart or that failed. A render makes only the formats that
+ * are not finished, and long edits reuse the segments that were already encoded.
+ */
+export async function resumeJob(id, request = {}) {
+  const project = await getProject(id), { job } = project;
+  if (active.has(project.status)) throw new StudioError('PROJECT_BUSY', 'This production is still in progress.');
+  if (!job || !['stopped', 'interrupted', 'failed'].includes(job.status)) throw new StudioError('NOTHING_TO_RESUME', 'The last job of this project finished, or it never had one. Start a new one (studio_render, studio_analyze…).');
+  if (!RESUMABLE.has(job.kind)) throw new StudioError('NOT_RESUMABLE', `${JOB_NAMES[job.kind] ?? 'This job'} cannot be resumed halfway; start it again with its own tool${job.kind === 'watch' ? ' (studio_watch {action:"fix"}); the fixes it had applied are in the edit' : job.kind === 'auto-edit' ? ' (studio_auto_edit)' : ''}.`);
+  if (job.revision !== project.revision) throw new StudioError('EDIT_CHANGED', `The edit changed after this job started (revision ${job.revision} → ${project.revision}), so its finished files no longer match. Start a new job for revision ${project.revision}.`);
+  if (busy) throw new StudioError('ENGINE_BUSY', 'Another job is running. studio_wait, then resume.');
+  await removePartials(id);
+  const revision = project.revision, resumedFrom = { id: job.id, status: job.status };
+  if (job.kind === 'analyze') return { resumed: 'analyze', project: await analyzeProject(id, { ...job.request, revision }, resumedFrom) };
+  if (job.kind === 'transcribe') return { resumed: 'transcribe', project: await transcribeProject(id, { ...job.request, revision }, resumedFrom) };
+  if (job.kind === 'range') return { resumed: 'range', project: await renderRange(id, { ...job.request, revision }, resumedFrom) };
+  if (job.request?.preview) return { resumed: 'preview', project: await exportProject(id, { ...job.request, revision }, resumedFrom) };
+  const formats = remainingFormats(project), all = job.request?.formats ?? DEFAULT_EXPORT_FORMATS;
+  if (!formats.length) {
+    Object.assign(project, { status: 'ready', progress: 100, message: 'All files of this render were already finished.' }); job.status = 'done';
+    await persist(project);
+    return { resumed: 'export', remaining: [], kept: all, project: publicProject(project) };
+  }
+  const kept = all.filter(f => !formats.includes(f));
+  return { resumed: 'export', remaining: formats, kept, project: await exportProject(id, { ...job.request, formats, revision }, resumedFrom) };
+}
+/** Half-written files of a job that was cut off (a crash leaves them; a stop cleans up after itself). */
+async function removePartials(id) {
+  const base = folder(id), dirs = [path.join(base, 'render-cache'), path.join(base, 'proxies')];
+  for (const run of await fs.readdir(path.join(base, 'renders')).catch(() => [])) dirs.push(path.join(base, 'renders', run));
+  for (const dir of dirs) for (const name of await fs.readdir(dir).catch(() => [])) if (/\.partial(\.|$)/.test(name)) await fs.rm(path.join(dir, name), { force: true }).catch(() => {});
 }
 /** Scene/motion/audio analysis of all sources, plus source thumbnails and timeline filmstrips. */
 async function analyzeSources(project) {
@@ -248,6 +353,7 @@ async function analyzeSources(project) {
       project.message = `Analysis: ${event.phase}${event.file ? ` · ${path.basename(event.file)}` : ''}`;
     },
   });
+  if (jobSignal()?.aborted) throw jobStoppedError(); // a cut-off measurement is not a measurement
   if (analysis.sources.length !== stills.filter(x => !x).length) throw new StudioError('ANALYSIS_FAILED', 'Not all sources could be read. Check the video files.');
   let cursor = 0;
   project.sources = project.sources.map(source => source.still
@@ -272,9 +378,15 @@ async function analyzeSources(project) {
   project.message = done;
   return analysis;
 }
-export function analyzeProject(id, request = {}) {
+export function analyzeProject(id, request = {}, resumedFrom) {
   return operation(id, 'analyzing', async project => {
     const analysis = await analyzeSources(project);
+    if (project.plan?.clips.some(c => c.locked)) {
+      // Protected shots: the measurements are new, the edit stays the user's.
+      project.warnings = [...analysis.warnings];
+      project.message = 'Analysis ready. The edit has protected shots, so it was kept as it is.';
+      return;
+    }
     const before = editState(project);
     try {
       project.plan = proposeEdit({ ...analysis, sources: project.sources }, project.options);
@@ -286,12 +398,13 @@ export function analyzeProject(id, request = {}) {
     project.revision++;
     await recordRevision(project, before, { by: request.author ?? 'engine', summary: 'Analysis + new edit proposal' });
     project.message = project.plan ? 'Proposal ready. Review the clips and adjust them as you like.' : 'Analysis complete. Add shots from the source monitor.';
-  }, request.revision);
+  }, request.revision, { kind: 'analyze', request, resumedFrom });
 }
 export async function replanProject(id, request = {}) {
   const project = await getProject(id);
   if (active.has(project.status)) throw new StudioError('PROJECT_BUSY', 'This production is in progress.');
   if (request.revision !== undefined && project.revision !== request.revision) throw new StudioError('REVISION_CONFLICT', 'Project changed; load the current revision.');
+  refuseWithProtected(project, 'A new proposal');
   const before = editState(project);
   project.plan = proposeEdit({ sources: project.sources }, project.options);
   project.revision++; project.status = 'draft'; project.message = 'New proposal with your current settings.';
@@ -299,7 +412,7 @@ export async function replanProject(id, request = {}) {
   await persist(project);
   return publicProject(project);
 }
-export async function exportProject(id, request = {}) {
+export async function exportProject(id, request = {}, resumedFrom) {
   const project = await getProject(id);
   if (!project.plan) throw new StudioError('PLAN_REQUIRED', 'Create an edit proposal first.');
   const preview = request.preview === true;
@@ -311,7 +424,8 @@ export async function exportProject(id, request = {}) {
   }
   if (request.previewFormat !== undefined && !Object.hasOwn(PREVIEW_SIZES, request.previewFormat)) throw new StudioError('INVALID_EXPORT', `previewFormat: ${Object.keys(PREVIEW_SIZES).join(', ')}.`);
   if (request.queue === true && (busy || queue.length)) return enqueue('export', project, request);
-  return operation(id, preview ? 'previewing' : 'rendering', current => renderFormats(current, formats, preview, request.previewFormat), request.revision);
+  return operation(id, preview ? 'previewing' : 'rendering', current => renderFormats(current, formats, preview, request.previewFormat), request.revision,
+    { kind: 'export', request: { formats, preview, previewFormat: request.previewFormat }, resumedFrom });
 }
 
 /** Render one or more formats of the saved edit; used by export and auto-edit. */
@@ -562,6 +676,10 @@ export async function editProject(id, request = {}, { engine = false } = {}) {
   const captionsWarnings = captionsLimit.dropped ? [captionsLimitMessage(captionsLimit.dropped)] : [];
   // A transition can take at most half of the shorter neighbour; say so when this change asked for more.
   captionsWarnings.push(...shortenedTransitions(before.clips, next.clips));
+  captionsWarnings.push(...trackGaps(next.clips, next.options, project.sources).filter(w => !trackGaps(before.clips, before.options, project.sources).includes(w)));
+  // Cuts by source range go around protected shots: say which part of the request was therefore not done.
+  const spared = before.clips.filter(c => c.locked && operations.some(o => ['remove_ranges', 'speed_ranges'].includes(o.op) && o.sourceIndex === c.sourceIndex && o.ranges.some(r => r.start < c.end && r.end > c.start)));
+  if (spared.length) captionsWarnings.push(`Left alone because they are protected: ${spared.map(c => c.label || c.id).join(', ')}.`);
   // Re-check after async work: another client may have saved meanwhile.
   if (request.revision !== project.revision || active.has(project.status)) throw new StudioError('REVISION_CONFLICT', 'Project has changed in the meantime.');
   const options = await checkedOptions(next.options);
@@ -602,7 +720,9 @@ export async function duplicateProject(id, request = {}) {
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
   };
   // the finish loop record belongs to the original: its renders, sheet and undo revisions are not the copy's
-  delete project.errorCode; delete project.errorDetail; delete project.lastChange; delete project.autoEdit; delete project.publish; delete project.watch;
+  delete project.errorCode; delete project.errorDetail; delete project.lastChange; delete project.autoEdit; delete project.publish; delete project.watch; delete project.job;
+  // Where this copy started: revision 1 of its history is the common starting point for studio_merge_edits.
+  project.branchOf = { projectId: source.id, name: source.name, revision: source.revision, base: { project: 'copy', revision: 1 } };
   await fs.mkdir(folder(project.id), { recursive: true });
   for (let i = 0; i < project.sources.length; i++) {
     for (const name of [`source-${i}.jpg`, `strip-${i}-${stripLayout(project.sources[i].duration).interval}.jpg`]) {
@@ -615,6 +735,62 @@ export async function duplicateProject(id, request = {}) {
   await persist(project);
   cache.set(project.id, project);
   return publicProject(project);
+}
+
+/**
+ * Bring the changes of a copy back into the project it came from (or the project's changes into the copy).
+ * Without conflicts it is one new revision; with conflicts nothing is saved until each has an answer.
+ */
+export async function mergeProject(id, request = {}) {
+  const project = await getProject(id);
+  if (!request.from) {
+    const copies = (await listProjects()).filter(p => p.branchOf?.projectId === id).map(p => ({ projectId: p.id, name: p.name, revision: p.revision, startedFrom: p.branchOf.revision, updatedAt: p.updatedAt }));
+    return { revision: project.revision, copies, ...(project.branchOf ? { copyOf: { projectId: project.branchOf.projectId, name: project.branchOf.name } } : {}), next: copies.length || project.branchOf ? 'Call again with from:"<projectId>" and dryRun:true to see what a merge would do.' : 'No copy of this project is known. studio_duplicate makes one.' };
+  }
+  const other = await getProject(request.from);
+  const copy = other.branchOf?.projectId === id ? other : project.branchOf?.projectId === other.id ? project : null, parent = copy === other ? project : other;
+  if (!copy) throw new StudioError('NOT_A_COPY', 'These two projects have no common starting point: only a project and a copy made of it with studio_duplicate (0.15 or later) can be merged.');
+  needRevision(request, 'merge');
+  if (request.revision !== undefined && request.revision !== project.revision) throw new StudioError('REVISION_CONFLICT', `Project changed elsewhere: it is at revision ${project.revision}, you sent ${request.revision}. Read it again before retrying.`);
+  if (!project.plan || !other.plan) throw new StudioError('PLAN_REQUIRED', 'Both projects need an edit.');
+  const start = copy.branchOf.base, base = await readRevision(start.project === 'copy' ? copy.id : parent.id, start.revision);
+
+  // Footage the other side added (a freeze frame, an import) is linked here too; numbers are matched by file.
+  const sources = [...project.sources], byFile = new Map(sources.map((s, i) => [`${s.file}|${i < Math.min(project.sources.length, other.sources.length) && other.sources[i]?.file === s.file ? i : ''}`, i]));
+  const added = [], index = other.sources.map((s, i) => {
+    if (sources[i]?.file === s.file) return i;
+    const known = byFile.get(`${s.file}|`); if (known !== undefined) return known;
+    added.push(i); return sources.length + added.length - 1;
+  });
+  if (sources.length + added.length > LIMITS.sources) throw new StudioError('TOO_MANY_SOURCES', `Together these edits use more than ${LIMITS.sources} sources.`);
+  const mapped = state => ({ clips: state.clips.map(c => ({ ...c, sourceIndex: index[c.sourceIndex] ?? c.sourceIndex })),
+    options: { ...state.options, ...Object.fromEntries(['captions', 'overlays', 'bleeps', 'tracks'].filter(k => Array.isArray(state.options[k])).map(k => [k, state.options[k].map(x => ({ ...x, sourceIndex: index[x.sourceIndex] ?? x.sourceIndex }))])) } });
+  const theirs = mapped(editState(other)), shared = start.project === (copy === other ? 'copy' : 'parent') ? mapped(base) : base;
+  const normal = s => ({ clips: s.clips, options: normalizeOptions(s.options) });
+  const merged = mergeEdits({ base: normal(shared), mine: normal(editState(project)), theirs: normal(theirs), prefer: request.prefer, resolve: request.resolve ?? {} });
+  const report = { from: { projectId: other.id, name: other.name, revision: other.revision }, conflicts: merged.conflicts.slice(0, 60), open: merged.open, taken: { ...merged.taken, sources: added.length }, ...(merged.notes.length ? { notes: merged.notes } : {}) };
+  if (merged.open && request.dryRun !== true) {
+    return { merged: false, revision: project.revision, ...report, next: 'Nothing was changed. Ask the user (or decide) per conflict: call again with resolve:{"<key>":"mine"|"theirs"}, or prefer:"mine"|"theirs" for all. "mine" is this project.' };
+  }
+  const operations = [{ op: 'replace', clips: merged.clips }, { op: 'set_options', options: merged.options }], summary = request.summary ?? `Merged from "${other.name}" (revision ${other.revision})`.slice(0, 200);
+  const before = project.sources, extra = [];
+  try {
+    for (const i of added) {
+      const s = structuredClone(other.sources[i]);
+      if (request.dryRun !== true && s.file.startsWith(folder(other.id) + path.sep)) { // made inside the other project: this project gets its own copy
+        const own = path.join(folder(id), `${path.basename(s.file, path.extname(s.file))}-${randomUUID().slice(0, 6)}${path.extname(s.file)}`);
+        await fs.copyFile(s.file, own); const st = await fs.stat(own); Object.assign(s, { file: own, size: st.size, mtimeMs: st.mtimeMs }); extra.push(own);
+      }
+      sources.push(s);
+    }
+    if (added.length) project.sources = sources;
+    const edit = await editProject(id, { revision: request.revision ?? project.revision, author: request.author, dryRun: request.dryRun, summary, operations });
+    if (request.dryRun === true) { project.sources = before; return { ...edit, ...report, merged: false, next: merged.open ? `${merged.open} conflict(s) need an answer first (resolve or prefer).` : 'No open conflicts: call again without dryRun.' }; }
+    // From now on this version is the common starting point, in both directions.
+    copy.branchOf = { ...copy.branchOf, revision: parent.revision, base: copy === other ? { project: 'copy', revision: copy.revision } : { project: 'parent', revision: parent.revision } };
+    await persist(copy);
+    return { ...edit, ...report, merged: true, undo: { tool: 'studio_restore', arguments: { projectId: id, revision: project.revision, toRevision: request.revision ?? project.revision - 1 } } };
+  } catch (e) { project.sources = before; for (const f of extra) await fs.rm(f, { force: true }).catch(() => {}); throw e; }
 }
 
 export async function revisionState(id) {
@@ -652,7 +828,7 @@ export async function restoreRevision(id, request = {}) {
   const target = await readRevision(id, Number(request.toRevision));
   if (!target.clips.length && project.plan?.clips?.length) throw new StudioError('REVISION_EMPTY', `Revision ${target.revision} was saved before the first edit proposal, so it has no shots to restore (the answer used to say "restored" while the shots stayed). Restore a later revision (studio_history), or make a new proposal with studio_plan.`);
   return saveProject(id, { revision: project.revision, options: target.options, clips: target.clips.length ? target.clips : undefined,
-    author: request.author, summary: `Restored to revision ${target.revision}` });
+    author: request.author, summary: `Restored to revision ${target.revision}` }, { restoring: true });
 }
 
 export async function insightsProject(id) {
@@ -890,7 +1066,7 @@ function captionsRevision(project, transcripts, author) {
 export async function speechInfo() { return speechStatus(); }
 
 /** Local speech recognition of one or all sources (asynchronous; poll studio_get). */
-export async function transcribeProject(id, request = {}) {
+export async function transcribeProject(id, request = {}, resumedFrom) {
   const ready = await speechStatus();
   if (!ready.ready) throw new StudioError('ASR_UNAVAILABLE', `No local speech engine installed. ${ready.setup}`);
   return operation(id, 'analyzing', async project => {
@@ -914,7 +1090,7 @@ export async function transcribeProject(id, request = {}) {
     }
     project.message = `Transcript ready (${indices.map(i => project.transcripts[i].words).reduce((a, b) => a + b, 0)} words). Edit by text in the Transcript tab.`
       + (captions?.dropped ? ` ${captionsLimitMessage(captions.dropped)}` : '');
-  }, request.revision);
+  }, request.revision, { kind: 'transcribe', request, resumedFrom });
 }
 
 /** Bring your own transcript: SRT/VTT, whisper.cpp JSON, or a words array from any ASR. */
@@ -1114,6 +1290,7 @@ export async function autoEditProject(id, request = {}) {
   if (!platform) throw new StudioError('INVALID_PLATFORM', `platform: ${Object.keys(PLATFORMS).join(', ')}.`);
   const formats = request.formats ?? platform.formats;
   if (!Array.isArray(formats) || !formats.length || formats.some(f => !EXPORT_PRESETS[f])) throw new StudioError('INVALID_EXPORT', 'Choose valid export formats.');
+  refuseWithProtected(await getProject(id), 'Auto-edit');
   if (request.queue === true && (busy || queue.length)) return enqueue('auto-edit', await getProject(id), request);
   return operation(id, 'analyzing', async project => {
     const steps = [];
@@ -1169,11 +1346,13 @@ export async function autoEditProject(id, request = {}) {
     if (request.render || request.preview) {
       project.status = request.preview ? 'previewing' : 'rendering';
       const previewFormat = previewShape(formats[0]);
+      // The edit is saved: from here a stop or a crash leaves an ordinary render to resume.
+      Object.assign(project.job, { kind: 'export', revision: project.revision, startedAt: new Date().toISOString(), request: { formats: request.preview ? ['preview'] : formats, preview: Boolean(request.preview), previewFormat } });
       const outputs = await renderFormats(project, request.preview ? ['preview'] : formats, Boolean(request.preview), previewFormat);
       project.autoEdit.exports = outputs.map(o => ({ id: o.id, format: o.format, output: o.output, duration: o.duration }));
     }
     project.message = `Auto-edit ready: ${built.report.shots} shots, ${built.report.duration.toFixed(1)} s, review ${built.report.review.score}/100.`;
-  }, request.revision);
+  }, request.revision, { kind: 'auto-edit' });
 }
 
 /** Publish pack for the saved edit (asynchronous only in the sense of being quick; returns the manifest). */
@@ -1216,7 +1395,10 @@ function enqueue(kind, project, request) {
   return { ...publicProject(project), job: { id: job.id, kind, position: queue.length } };
 }
 function queueView() { return { waiting: queue.map((j, i) => ({ id: j.id, kind: j.kind, projectId: j.projectId, position: i + 1, createdAt: j.createdAt })), recent: recentJobs.slice(-20) }; }
-export function listQueue() { return { busy, ...queueView() }; }
+export function listQueue() {
+  const project = running ? cache.get(running.projectId) : null;
+  return { busy, running: project ? { projectId: project.id, name: project.name, kind: running.kind, progress: project.progress, message: project.message, ...(({ elapsedSeconds, etaSeconds }) => ({ elapsedSeconds, etaSeconds }))(jobView(project)) } : null, ...queueView() };
+}
 export function cancelQueued(jobId) {
   const i = queue.findIndex(j => j.id === jobId);
   if (i < 0) throw new StudioError('JOB_NOT_FOUND', 'This job is not waiting in the queue (it may have started already).');
@@ -1382,11 +1564,14 @@ export function rangeEdit(project, from, to) {
     title: a < 0.5 ? o.title : '', endTitle: b > total - 0.5 ? o.endTitle : '',
     texts: (o.texts ?? []).filter(t => t.end > a && t.start < b).map(t => ({ ...t, start: Math.max(0, shift(t.start)), end: Math.min(b - a, shift(t.end)) })).filter(t => t.end - t.start > 0.15),
     overlays: (o.overlays ?? []).filter(x => x.at + (x.end - x.start) > a && x.at < b).map(x => { const cut = Math.max(0, a - x.at); return { ...x, start: x.start + cut, at: Math.max(0, shift(x.at)) }; }).filter(x => x.end - x.start >= 0.5),
+    // Hidden areas and sound effects are timeline-timed too: unshifted, a range render hid the wrong moment.
+    regions: (o.regions ?? []).filter(g => (g.end ?? total) > a && (g.start ?? 0) < b).map(g => ({ ...g, start: Math.max(0, shift(g.start ?? 0)), end: g.end == null ? null : Math.min(b - a, shift(g.end)) })).filter(g => g.end == null || g.end > g.start),
+    sfx: (o.sfx ?? []).filter(x => x.time >= a && x.time < b).map(x => ({ ...x, time: shift(x.time) })),
     markers: [], musicTrimStart: (o.musicTrimStart ?? 0) + a,
     ...(o.narration ? (o.narrationStart >= a ? { narrationStart: shift(o.narrationStart) } : { narrationStart: 0, narrationTrimStart: (o.narrationTrimStart ?? 0) + (a - o.narrationStart) }) : {}) };
   return { clips, options, from: a, to: b };
 }
-export async function renderRange(id, request = {}) {
+export async function renderRange(id, request = {}, resumedFrom) {
   const project = await getProject(id);
   if (!project.plan) throw new StudioError('PLAN_REQUIRED', 'Create an edit first.');
   const r = rangeEdit(project, Number(request.from), Number(request.to));
@@ -1398,7 +1583,7 @@ export async function renderRange(id, request = {}) {
   const label = `Range ${formatClock(r.from)}–${formatClock(r.to)}`;
   if (request.queue === true && (busy || queue.length)) return enqueue('range', project, request);
   return operation(id, 'previewing', current => renderFormats(current, [final ? (current.options.masterFormat ?? 'landscape') : 'preview'], !final, previewFormat,
-    { plan, options, label, range: { from: r.from, to: r.to } }), request.revision);
+    { plan, options, label, range: { from: r.from, to: r.to } }), request.revision, { kind: 'range', request, resumedFrom });
 }
 
 /** Shorten (or check) the edit to a target length. */
@@ -1570,6 +1755,138 @@ export async function exportTimelineProject(id, request = {}) {
     note: { edl: 'CMX3600 for Premiere, Resolve and Avid (cuts, speed via M2; transitions as comments).', fcpxml: 'FCPXML 1.9 for Final Cut Pro and DaVinci Resolve.', otio: 'OpenTimelineIO for Resolve, Premiere (via plugin) and pipelines (cuts, speed and transitions).', srt: 'Timeline-timed SubRip captions mapped through cuts and clip speed, including caption offset.', vtt: 'Timeline-timed WebVTT captions mapped through cuts and clip speed, including caption offset.', csv: 'Shot list for spreadsheets.', chapters: 'YouTube chapters from sections or labelled markers.' }[request.format ?? 'edl'] };
 }
 
+const TIMELINE_EXTENSIONS = ['.otio', '.fcpxml', '.xml', '.edl'];
+/** Files under a folder by lower-case name (three levels, bounded): to find media that moved or came without a path. */
+async function mediaIndex(roots) {
+  const found = new Map(); let seen = 0;
+  const visit = async (dir, depth) => {
+    for (const e of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (++seen > 20_000) return;
+      if (e.isDirectory() && depth < 3 && !e.name.startsWith('.')) await visit(path.join(dir, e.name), depth + 1);
+      else if (e.isFile() && !found.has(e.name.toLowerCase())) found.set(e.name.toLowerCase(), path.join(dir, e.name));
+    }
+  };
+  for (const root of roots) await visit(root, 0);
+  return found;
+}
+const stem = name => name.toLowerCase().replace(/\.[a-z0-9]{2,5}$/, '');
+/** Start timecode of a recording, for an EDL that counts in the timecode of the camera. */
+async function startTimecode(file) {
+  try {
+    const { stdout } = await runProcess(findFfmpegTools().ffprobe, ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-show_entries', 'format_tags=timecode:stream_tags=timecode', '-of', 'default=nw=1:nk=1', file], { timeoutMs: 30_000 });
+    return stdout.split(/\r?\n/).map(x => x.trim()).find(x => /^\d\d:\d\d:\d\d[:;.]\d\d$/.test(x)) ?? null;
+  } catch { return null; }
+}
+/**
+ * A timeline from another editor becomes an ordinary project (or a new revision of an existing one): OTIO,
+ * FCPXML, Premiere / Resolve XML and EDL. Media is linked where it lies; whatever does not fit is in the report.
+ */
+export async function importTimeline(request = {}) {
+  // The editor sends the text of a chosen file (a browser gives no path); agents and the CLI give the path.
+  const inline = typeof request.content === 'string', file = inline ? path.basename(String(request.fileName || 'timeline')) : (await checkedFile(request.file, TIMELINE_EXTENSIONS, 64 * 1024 ** 2)).file;
+  const target = request.projectId ? await getProject(request.projectId) : null;
+  if (target && request.dryRun !== true) needRevision(request, 'import a timeline into this project');
+  let timeline;
+  try { timeline = parseTimeline(inline ? request.content : await fs.readFile(file, 'utf8'), { sequence: request.sequence, fps: request.fps }); }
+  catch (e) { throw new StudioError(e.code ?? 'INVALID_TIMELINE', e.message); }
+
+  // Find every media file: the path in the timeline, then the given folder, then the folder of the timeline.
+  const roots = [];
+  if (request.mediaFolder !== undefined) {
+    if (typeof request.mediaFolder !== 'string' || !path.isAbsolute(request.mediaFolder) || /^(?:\\\\|\/\/)/.test(request.mediaFolder) || !(await fs.stat(request.mediaFolder).catch(() => null))?.isDirectory()) throw new StudioError('LOCAL_FILE_REQUIRED', 'mediaFolder: give the absolute path of an existing local folder.');
+    roots.push(request.mediaFolder);
+  }
+  if (!inline) roots.push(path.dirname(file));
+  let index = null;
+  const located = new Map(), missing = new Map(), relinked = [];
+  const find = async media => {
+    const key = mediaKey(media);
+    if (located.has(key)) return located.get(key);
+    let real = null;
+    if (media.file && path.isAbsolute(media.file) && !/^(?:\\\\|\/\/)/.test(media.file)) real = await fs.realpath(media.file).catch(() => null);
+    if (!real && target) real = target.sources.find(s => [s.name, path.basename(s.file)].some(n => n.toLowerCase() === media.name.toLowerCase() || stem(n) === stem(media.name)))?.file ?? null;
+    if (!real) {
+      index ??= await mediaIndex(roots);
+      const name = media.name.toLowerCase(), hit = index.get(name) ?? [...index].find(([n]) => stem(n) === stem(name) && [...MEDIA_EXTENSIONS, ...STILL_EXTENSIONS].includes(path.extname(n)))?.[1];
+      if (hit) { real = await fs.realpath(hit).catch(() => null); if (real && media.file) relinked.push({ from: media.file, to: real }); }
+    }
+    if (!real) missing.set(key, media.file || media.name);
+    located.set(key, real); return real;
+  };
+  for (const c of [...timeline.clips, ...timeline.layers]) if (!c.gap) await find(c.media);
+  if (missing.size && request.allowMissing !== true) {
+    throw new StudioError('MEDIA_MISSING', `${missing.size} media file(s) of this timeline are not where it says, nor next to it: ${[...missing.values()].slice(0, 8).join(', ')}. Give mediaFolder (the folder that holds them), or allowMissing:true to leave those shots out.`);
+  }
+
+  // Sources: those of the project, plus what is new. A file used twice gets a second entry.
+  const sources = target ? [...target.sources] : [], byFile = new Map(sources.map((s, i) => [s.file, i]).reverse()), problems = [];
+  for (const c of [...timeline.clips, ...timeline.layers]) {
+    const real = c.gap ? null : located.get(mediaKey(c.media)); if (!real || byFile.has(real)) continue;
+    if (sources.length >= LIMITS.sources) { problems.push(`More than ${LIMITS.sources} media files: "${path.basename(real)}" was left out.`); byFile.set(real, null); continue; }
+    try { sources.push(await linkSource(await checkedFile(real, [...MEDIA_EXTENSIONS, ...STILL_EXTENSIONS]))); byFile.set(real, sources.length - 1); }
+    catch (e) { problems.push(`"${path.basename(real)}" cannot be used: ${e.message}`); byFile.set(real, null); }
+  }
+  if (timeline.format === 'edl') {
+    const starts = new Map();
+    for (const c of timeline.clips) if (!c.gap && c.timecode) {
+      const real = located.get(mediaKey(c.media)), source = sources[byFile.get(real)]; if (!source) continue;
+      if (!starts.has(real)) { const tc = await startTimecode(real), rate = source.video?.fps || timeline.fps; starts.set(real, tc ? framesOfTimecode(tc, Math.round(rate)) / rate : 0); }
+      const zero = starts.get(real); if (zero && c.start >= zero - 0.05) c.start = Math.max(0, c.start - zero);
+    }
+  }
+  const sourceOf = media => { const i = byFile.get(located.get(mediaKey(media))); return i === undefined || i === null ? null : { index: i, duration: sources[i].duration }; };
+  const repeat = (i, fits) => {
+    for (let k = 0; k < sources.length; k++) if (k !== i && sources[k].file === sources[i].file && fits(k)) return k;
+    if (sources.length >= LIMITS.sources) return null;
+    sources.push(structuredClone(sources[i])); return sources.length - 1;
+  };
+  let built;
+  try { built = buildFromTimeline(timeline, { sourceOf, repeat }); }
+  catch (e) { throw new StudioError(e.code ?? 'INVALID_TIMELINE', e.message); }
+  built.skipped.push(...problems);
+
+  // Options: our own export brings its settings back; from other editors music, voice, titles and markers come along.
+  const own = timeline.own?.options && built.ownShots ? timeline.own.options : null, options = {};
+  if (own) for (const [k, v] of Object.entries(own)) if (!['overlays', 'texts', 'markers', 'music', 'narration', 'logo', 'lut', 'brand', 'tracks', 'captions', 'bleeps'].includes(k)) options[k] = v;
+  if (own) {
+    // Source-timed lists refer to sources by number; the numbers can differ now.
+    const moved = new Map((timeline.own.sources ?? []).map(s => [s.index, byFile.get(located.get(mediaKey({ file: pathOfUrl(s.file), name: s.name })))]));
+    for (const k of ['tracks', 'captions', 'bleeps']) if (Array.isArray(own[k])) options[k] = own[k].filter(x => Number.isInteger(moved.get(x.sourceIndex))).map(x => ({ ...x, sourceIndex: moved.get(x.sourceIndex) }));
+    for (const k of ['music', 'narration', 'logo', 'lut']) if (own[k]) { if (await fs.stat(own[k]).catch(() => null)) options[k] = own[k]; else built.skipped.push(`${k}: ${own[k]} is not there (anymore).`); }
+    if (own.brand) { try { await getBrand(own.brand); options.brand = own.brand; } catch { built.skipped.push(`Brand kit "${own.brand}" does not exist here.`); } }
+    options.texts = own.texts ?? [];
+  } else {
+    const sounds = timeline.audio.filter(a => /\.(wav|mp3|ogg|m4a|flac)$/i.test(a.media.file || a.media.name));
+    for (const a of sounds) {
+      const real = await find(a.media), key = a.role === 'narration' ? 'narration' : a.role === 'music' ? 'music' : options.music ? 'narration' : 'music';
+      if (!real || options[key]) { built.skipped.push(`Sound "${a.media.name}": ${real ? 'there is one music and one voice-over track here' : 'file not found'}.`); continue; }
+      if (key === 'narration') Object.assign(options, { narration: real, narrationStart: Math.max(0, a.at), narrationTrimStart: Math.max(0, a.start), narrationGain: Math.min(2, a.gain) });
+      else { Object.assign(options, { music: real, musicTrimStart: Math.max(0, a.start), musicGain: Math.min(1, a.gain) }); if (a.at > 0.05) built.changed.push(`Music "${a.media.name}" started at ${a.at.toFixed(1)} s; here music runs from the start of the edit.`); }
+    }
+    options.texts = built.texts;
+  }
+  Object.assign(options, { overlays: built.overlays, markers: built.markers });
+  const report = { format: timeline.format, name: timeline.name, fps: Math.round(timeline.fps * 1000) / 1000, shots: built.clips.length, layers: built.overlays.length, texts: options.texts.length, markers: built.markers.length,
+    duration: built.duration, originalDuration: built.originalDuration, skipped: built.skipped.slice(0, 60), changed: built.changed.slice(0, 60), ...(relinked.length ? { relinked: relinked.slice(0, 24) } : {}), ...(missing.size ? { missing: [...missing.values()].slice(0, 24) } : {}), exact: Boolean(own) };
+  const note = 'The other editor\'s effects, colour and sound mix stay behind. Look at studio_storyboard and compare a few cuts before you go on.';
+  if (request.dryRun === true) {
+    try { validateClips(built.clips, sources); } catch (e) { throw new StudioError(e.code ?? 'INVALID_TIMELINE', e.message); }
+    return { dryRun: true, import: report, sources: sources.map((s, i) => ({ index: i, name: s.name, file: s.file })), timeline: describeTimeline({ clips: built.clips, sources, options: normalizeOptions({ ...options, captions: [] }) }), note };
+  }
+  if (target) {
+    const added = sources.length - target.sources.length, before = target.sources;
+    if (added) target.sources = sources; // linked first, so the edit can use them; taken back when the edit is refused
+    try {
+      const edit = await editProject(target.id, { revision: request.revision, author: request.author, summary: request.summary ?? `Timeline from ${path.basename(file)}: ${built.clips.length} shots`.slice(0, 200),
+        operations: [{ op: 'replace', clips: built.clips }, { op: 'set_options', options: { ...options, allowJumpCuts: true } }] });
+      return { ...edit, import: { ...report, ...(added ? { sourcesAdded: added } : {}) }, note };
+    } catch (e) { target.sources = before; throw e; }
+  }
+  const project = await createProject({ name: String(request.name ?? timeline.name).slice(0, 100), inputs: sources.map(s => s.file), options: { ...options, allowJumpCuts: true }, author: request.author }, { repeats: true });
+  const saved = await saveProject(project.id, { revision: project.revision, clips: built.clips, author: request.author, summary: `Timeline from ${path.basename(file)} (${timeline.format}): ${built.clips.length} shots`.slice(0, 200) });
+  return { project: saved, import: report, note };
+}
+
 /** Review notes pinned to the edit (anchored to a shot so they move with it). Not part of the edit history. */
 export async function commentsProject(id, request = {}) {
   const project = await getProject(id);
@@ -1637,7 +1954,7 @@ export async function proxiesProject(id, request = {}) {
       await persist(p);
     }
     p.message = `${which.length} proxy file(s) ready; the editor plays them, renders use the originals.`;
-  });
+  }, undefined, { kind: 'proxies' });
   return { started: which.length, height, project: started, note: 'Asynchronous: studio_wait, then studio_proxies {action:"status"}.' };
 }
 
@@ -1817,7 +2134,7 @@ export async function stabilizeProject(id, request = {}) {
     const todo = validateClips(p.plan.clips, p.sources).clips.filter(c => c.stabilize > 0 && !p.sources[c.sourceIndex]?.still);
     for (const [k, c] of todo.entries()) { p.message = `Measuring camera shake ${k + 1}/${todo.length}…`; p.progress = Math.round(100 * k / todo.length); await measureShake(p, c, caps); }
     p.message = caps.vidstab ? `Shake measured for ${todo.length} shot(s); renders are stabilised.` : 'This FFmpeg has no vid.stab; renders use the simpler deshake filter.';
-  });
+  }, undefined, { kind: 'stabilize' });
   return { ...edit, project: started, measuring: ids.length, note: 'Measuring in the background (studio_wait). Renders crop slightly (optzoom) to hide moving edges.' };
 }
 
@@ -2071,7 +2388,7 @@ export async function compareProject(id, request = {}) {
     p.exports.push({ id: randomUUID(), revision: p.revision, format: 'compare', name: `Compare ${layout === 'side' ? 'A | B' : 'A / B'}`, output: out, duration: info.duration, width: info.video?.width, height: info.video?.height, bytes: (await fs.stat(out)).size,
       compare: { a: a.id, b: b.id, otherProjectId: other?.id ?? null, layout, audio }, createdAt: new Date().toISOString() });
     p.message = 'Comparison ready.';
-  }), note: 'A new export with both versions in sync (the shorter one holds its last frame).' };
+  }, undefined, { kind: 'compare' }), note: 'A new export with both versions in sync (the shorter one holds its last frame).' };
 }
 
 // ---------------------------------------------------------------------------
@@ -2317,7 +2634,126 @@ export async function redactProject(id, request = {}) {
     catch (e) { throw new StudioError('INVALID_REGION', e.message); }
   }
   const result = await dryEdit(id, request, action === 'add' ? `Redact: ${request.mode ?? 'blur'} region added` : action === 'remove' ? 'Redact: region removed' : 'Redact: all regions removed', [{ op: 'set_options', options: { regions } }]);
-  return { ...result, regions: regions.map(view), note: 'A region is fixed in the frame (no tracking): check it with studio_frame at the start, middle and end of its range, and widen it if the subject moves.' };
+  return { ...result, regions: regions.map(view), note: 'A region is fixed in the frame: check it with studio_frame at the start, middle and end of its range. For a subject that moves use studio_track_subject.' };
+}
+
+/** Tracked areas that do not cover the whole of a shot that shows them: the part an edit has added since is not hidden. */
+function trackGaps(clips, options, sources) {
+  const out = [];
+  for (const k of options.tracks ?? []) {
+    if (k.mode === 'none') continue;
+    const a = k.keys[0][0], b = k.keys.at(-1)[0], name = k.label || k.id;
+    if (k.whole) for (const c of clips) {
+      if (c.sourceIndex !== k.sourceIndex || c.end <= a || c.start >= b) continue;
+      const bare = Math.max(0, a - c.start) + Math.max(0, c.end - b - 0.1);
+      if (bare > 0.05) out.push(`Tracked area "${name}" does not cover ${bare.toFixed(2)} s of shot ${c.label || c.id}: the shot now shows footage that was not tracked. Track it again (studio_track_subject).`);
+    }
+    if ((options.overlays ?? []).some(o => o.sourceIndex === k.sourceIndex && o.end > a && o.start < b)) out.push(`Tracked area "${name}": ${sources[k.sourceIndex]?.name ?? 'this source'} also plays as a layer (B-roll or picture-in-picture). A tracked area hides the subject in the shots, not in layers.`);
+  }
+  return out;
+}
+/**
+ * Follow a subject through a shot: a blur, pixelation or box that moves with it, or a crop that keeps it in the
+ * frame. The subject is pointed at once; every moment gets a measured score, and lost stretches are reported.
+ */
+export async function trackProject(id, request = {}) {
+  const project = await getProject(id), action = request.action ?? 'add', current = project.options.tracks ?? [];
+  const followers = tid => (project.plan?.clips ?? []).filter(c => c.follow === tid).map(c => c.id);
+  const view = k => ({ id: k.id, label: k.label, use: k.mode === 'none' ? 'follow' : k.mode, sourceIndex: k.sourceIndex, from: k.keys[0][0], to: k.keys.at(-1)[0], keys: k.keys.length, ...(k.lost?.length ? { lost: k.lost } : {}), followedBy: followers(k.id) });
+  if (action === 'list') return { revision: project.revision, tracks: current.map(view), note: 'from, to and lost are SOURCE seconds. A tracked area moves with its footage through cuts, speed changes, reorders and every format.' };
+  if (!project.plan) throw new StudioError('PLAN_REQUIRED', 'Create an edit first.');
+  if (action === 'remove' || action === 'clear') {
+    needRevision(request, 'remove a track');
+    const gone = action === 'clear' ? current.map(k => k.id) : [request.id];
+    if (action === 'remove' && !current.some(k => k.id === request.id)) throw new StudioError('TRACK_NOT_FOUND', current.length ? `id: ${current.map(k => k.id).join(', ')}.` : 'There are no tracks.');
+    const clips = gone.flatMap(followers), operations = [{ op: 'set_options', options: { tracks: current.filter(k => !gone.includes(k.id)) } }, ...(clips.length ? [{ op: 'set', clips, follow: '' }] : [])];
+    return { ...(await dryEdit(id, request, `Tracking removed (${gone.length})`, operations)), removed: gone };
+  }
+  if (action !== 'add') throw new StudioError('INVALID_ARGUMENTS', 'action: add, list, remove or clear.');
+  if (request.dryRun !== true) needRevision(request, 'track a subject');
+  if (request.revision !== undefined && request.revision !== project.revision) throw new StudioError('REVISION_CONFLICT', `Project changed elsewhere: it is at revision ${project.revision}, you sent ${request.revision}. Read it again (studio_get) before retrying.`);
+  if (busy) throw new StudioError('ENGINE_BUSY', 'An analysis or render is running. Track when it has finished (studio_wait).');
+  const use = request.use ?? 'blur';
+  if (!['blur', 'pixelate', 'box', 'follow'].includes(use)) throw new StudioError('INVALID_ARGUMENTS', 'use: blur, pixelate, box or follow.');
+  for (const k of ['x', 'y', 'w', 'h']) if (!Number.isFinite(Number(request[k])) || request[k] === undefined) throw new StudioError('INVALID_ARGUMENTS', 'Give x, y, w and h: the box around the subject at that moment, as fractions 0–1 from the top-left.');
+  if (current.length >= MAX_TRACKS && !request.replace) throw new StudioError('INVALID_TRACK', `At most ${MAX_TRACKS} tracks; remove one first.`);
+  await validateSourceState(project);
+
+  // Where the box is: on the source picture (sourceIndex + time) or on the widescreen frame of the edit (at).
+  let sourceIndex, moment, shots, box = { x: Number(request.x), y: Number(request.y), w: Number(request.w), h: Number(request.h) };
+  const showing = (i, t) => project.plan.clips.filter(c => c.sourceIndex === i && t >= c.start - 0.001 && t <= c.end + 0.001);
+  if (request.sourceIndex !== undefined) {
+    sourceIndex = Number(request.sourceIndex); moment = Number(request.time);
+    if (!project.sources[sourceIndex]) throw new StudioError('INVALID_ARGUMENTS', `sourceIndex: 0–${project.sources.length - 1}.`);
+    if (!Number.isFinite(moment) || moment < 0 || moment >= project.sources[sourceIndex].duration) throw new StudioError('INVALID_ARGUMENTS', `time: a SOURCE second between 0 and ${project.sources[sourceIndex].duration.toFixed(2)}.`);
+    shots = showing(sourceIndex, moment);
+  } else {
+    const at = Number(request.at);
+    if (!Number.isFinite(at) || at < 0 || at >= project.plan.actualDuration) throw new StudioError('INVALID_ARGUMENTS', `at: a timeline second inside the edit (0–${project.plan.actualDuration.toFixed(2)}), or sourceIndex + time.`);
+    const hit = clipAt(project.plan.clips, at); sourceIndex = hit.clip.sourceIndex; moment = hit.sourceTime; shots = [hit.clip];
+    const c = { ...hit.clip, sourceAspect: sourceAspect(project.sources[sourceIndex]) }, m = framingAt(c, normalizeTransform(c), (moment - c.start) / (c.end - c.start), 16 / 9);
+    box = { x: (box.x - m.bx) / m.kx, y: (box.y - m.by) / m.ky, w: box.w / m.kx, h: box.h / m.ky };
+    if (c.mirror) box.x = 1 - box.x - box.w;
+  }
+  const source = project.sources[sourceIndex];
+  if (source.still) throw new StudioError('INVALID_ARGUMENTS', 'This shot is a still image: nothing moves in it. Use studio_redact for a fixed area.');
+  const x0 = Math.max(0, box.x), y0 = Math.max(0, box.y); box = { x: x0, y: y0, w: Math.min(1, box.x + box.w) - x0, h: Math.min(1, box.y + box.h) - y0 };
+  if (!(box.w > 0.005 && box.h > 0.005)) throw new StudioError('INVALID_ARGUMENTS', 'The box lies outside the picture of this shot.');
+  if (box.w > 0.8 && box.h > 0.8) throw new StudioError('INVALID_ARGUMENTS', 'The box is almost the whole picture; draw it around the subject only.');
+  // The shot (all shots around this moment), plus half a second on both sides so small trims stay covered.
+  const whole = request.from === undefined && request.to === undefined;
+  const lo = shots.length ? Math.min(...shots.map(c => c.start)) - 0.5 : moment - 5, hi = shots.length ? Math.max(...shots.map(c => c.end)) + 0.5 : moment + 5;
+  const from = Math.max(0, request.from ?? lo), to = Math.min(source.duration, request.to ?? hi);
+  if (!(moment >= from && moment <= to && to - from >= 0.2)) throw new StudioError('INVALID_ARGUMENTS', 'from and to are SOURCE seconds around the moment where the box is.');
+  if (to - from > 600) throw new StudioError('TRACK_TOO_LONG', 'At most 10 minutes per track. Split the shot, or give from/to.');
+  const started = Date.now();
+  busy = true; // decoding and matching is engine work: no render next to it
+  let result;
+  try {
+    const decoded = await decodeTrackFrames(source.file, from, to - from, { aspect: sourceAspect(source), box });
+    result = trackBox(decoded, box, Math.round((moment - from) * decoded.fps), { start: from });
+  } finally { busy = false; setImmediate(runQueue); }
+  const trackId = request.id && /^[a-z0-9]{1,24}$/.test(request.id) ? request.id : `t${randomUUID().replace(/-/g, '').slice(0, 7)}`;
+  const track = normalizeTracks([{ id: trackId, label: request.label, sourceIndex, mode: use === 'follow' ? 'none' : use, strength: request.strength, color: request.color, pad: use === 'follow' ? 0 : request.pad, whole, lost: result.lost, keys: result.keys }])[0];
+  const inShot = result.lost.filter(([a, b]) => shots.some(c => b > c.start && a < c.end));
+  const operations = [{ op: 'set_options', options: { tracks: [...current.filter(k => k.id !== trackId), track] } }];
+  if (use === 'follow') {
+    if (!shots.length) throw new StudioError('INVALID_ARGUMENTS', 'No shot of the edit shows this moment, so there is no crop to steer.');
+    const aspect = ASPECTS[request.aspect ?? '9:16'];
+    if (!aspect) throw new StudioError('INVALID_ASPECT', `aspect: ${Object.keys(ASPECTS).join(', ')}.`);
+    for (const c of shots) {
+      // The straight pan is what older versions and other tools see; the render follows the path itself.
+      const points = Array.from({ length: 24 }, (_, i) => interpolateKeys(result.keys, c.start + (c.end - c.start) * i / 23)).map(([, x, y, w, h]) => ({ x: x + w / 2, y: y + h / 2 }));
+      const f = focusFromTrack(points, sourceAspect(source), aspect);
+      operations.push({ op: 'set', clip: c.id, framing: 'fill', focusX: f.focusX, focusXEnd: f.focusXEnd, focusY: f.focusY, focusYEnd: f.focusYEnd, follow: trackId });
+    }
+  }
+  const edit = await dryEdit(id, { ...request, revision: request.revision ?? project.revision }, `Track ${request.label ? `"${String(request.label).slice(0, 40)}"` : 'subject'}: ${use}`, operations);
+  const inspect = [...new Set([from + 0.05, ...inShot.flatMap(([a, b]) => [a, b]), (from + to) / 2, to - 0.1].map(t => Math.round(clampNumber(t, from, to - 0.05) * 100) / 100))].sort((a, b) => a - b).slice(0, 8);
+  const sheet = request.image === true ? await trackSheet(source.file, track, inspect).catch(() => null) : null;
+  return { ...edit, track: { ...view(track), lost: result.lost }, coverage: result.coverage, confidence: result.confidence, lowScore: result.lowScore, tracked: { from: r2(from), to: r2(to), samples: result.samples, fps: result.fps }, seconds: Math.round((Date.now() - started) / 100) / 10,
+    ...(sheet ? { sheet: { mimeType: 'image/jpeg', times: inspect, imageBase64: sheet } } : {}),
+    boxes: inspect.map(t => { const [, x, y, w, h] = interpolateKeys(result.keys, t); return { time: t, x: r2(x), y: r2(y), w: r2(w), h: r2(h) }; }),
+    warnings: [...(edit.warnings ?? []), ...(inShot.length ? [`The subject was not recognised for ${inShot.reduce((s, [a, b]) => s + b - a, 0).toFixed(1)} s (source ${inShot.slice(0, 4).map(([a, b]) => `${a.toFixed(1)}–${b.toFixed(1)}`).join(', ')}): the box waits at its last place there. Look at those moments; point it out again with a second track (from/to) if it is still visible.`] : []),
+      ...(shots.some(c => c.stabilize > 0) && use !== 'follow' ? ['This shot is stabilised: the picture shifts a little after the measurement, so the area is drawn wider.'] : [])],
+    next: use === 'follow' ? 'Render a vertical preview (studio_render {preview:true, previewFormat:"vertical"}) and look at it with studio_storyboard {exportId}.' : 'Check the boxes at these source moments (image:true draws them), then a frame of the render. To hide a person or a plate for privacy, watch the whole range: this follows a picture, it does not recognise who or what it is.' };
+}
+const r2 = n => Math.round(n * 1000) / 1000;
+/** The tracked box drawn on the source at a few moments, as one JPEG. */
+async function trackSheet(file, track, times) {
+  const cell = 480, inputs = [], chains = [];
+  times.forEach((t, i) => {
+    const [, x, y, w, h] = interpolateKeys(track.keys, t), p = track.pad ?? 0;
+    inputs.push('-ss', t.toFixed(3), '-t', '0.5', '-protocol_whitelist', 'file,pipe', '-i', file);
+    const d = v => v.toFixed(4);
+    chains.push(`[${i}:v:0]trim=end_frame=1,drawbox=x=iw*${d(x - w * p / 2)}:y=ih*${d(y - h * p / 2)}:w=iw*${d(w * (1 + p))}:h=ih*${d(h * (1 + p))}:color=yellow:t=6,scale=${cell}:270:force_original_aspect_ratio=decrease,pad=${cell}:270:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuvj420p,setpts=N/TB[s${i}]`);
+  });
+  const cols = Math.min(4, times.length), rows = Math.ceil(times.length / cols);
+  const out = path.join(ROOT, `track-${randomUUID()}.jpg`);
+  try {
+    await runProcess(findFfmpegTools().ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-y', ...inputs, '-filter_complex', `${chains.join(';')};${times.map((_, i) => `[s${i}]`).join('')}concat=n=${times.length}:v=1:a=0,tile=${cols}x${rows}:padding=4[o]`, '-map', '[o]', '-frames:v', '1', '-q:v', '4', out], { timeoutMs: 60_000 });
+    return (await fs.readFile(out)).toString('base64');
+  } finally { await fs.rm(out, { force: true }).catch(() => {}); }
 }
 
 /** Cut a finished (pre-cut) video back into its shots at the measured scene changes. */
@@ -2532,8 +2968,8 @@ export async function watchProject(id, request = {}) {
     const log = { status: 'running', startedAt: new Date().toISOString(), platform: request.platform ?? null, format, apply, maxPasses, revisionBefore: p.revision, passes: [] };
     p.watch = log;
     try { await finishLoop(p, log); }
-    catch (e) { Object.assign(log, { status: 'failed', finishedAt: new Date().toISOString(), error: `${e.code ?? 'FAILED'}: ${String(e.message).slice(0, 300)}`, revisionAfter: p.revision, ...watchUndo(log, p.revision) }); throw e; }
-  }, request.revision);
+    catch (e) { Object.assign(log, { status: jobSignal()?.aborted ? 'stopped' : 'failed', finishedAt: new Date().toISOString(), error: `${e.code ?? 'FAILED'}: ${String(e.message).slice(0, 300)}`, revisionAfter: p.revision, ...watchUndo(log, p.revision) }); throw e; }
+  }, request.revision, { kind: 'watch' });
   async function finishLoop(p, log) {
     const draft = async label => { p.message = `Finish loop: rendering ${label}…`; return (await renderFormats(p, ['preview'], true, shape))[0]; };
     const measure = async (item, isDraft) => { p.message = 'Finish loop: watching the render…'; emitProject(p); return watchExport(p, item, { platform: request.platform ?? null, draft: isDraft }); };

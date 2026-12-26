@@ -265,6 +265,7 @@ export function describeTimeline({ clips, sources, options = {}, beats = [] }) {
     };
     if (r.framing === 'fill') Object.assign(row, { framing: 'fill', zoom: r.zoom, focusX: r.focusX, focusY: r.focusY });
     if (r.mirror) row.mirror = true;
+    if (r.locked) row.locked = true;
     if (curves) {
       row.energy = Math.round(100 * clipEnergy(curves, r));
       const loud = meanRange(curves[r.sourceIndex].loudness, r.start, r.end);

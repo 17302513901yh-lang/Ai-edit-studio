@@ -190,7 +190,8 @@ test('timeline export: EDL, CSV, chapters, FCPXML and OTIO are well formed', () 
   const otio = JSON.parse(exportTimeline({ format: 'otio', clips, sources, options }).content);
   assert.equal(otio.tracks.children[0].children.filter(i => i.OTIO_SCHEMA === 'Clip.2').length, 3); assert.equal(otio.tracks.children[1].kind, 'Audio');
   const rb = layout(clips)[1];
-  assert.equal(otio.tracks.children[0].children[1].source_range.duration.value, Math.round((rb.visibleEnd - rb.visibleStart) * 1.5 * 30), 'speed changes map to source frames');
+  assert.equal(otio.tracks.children[0].children[1].source_range.duration.value, Math.round((rb.visibleEnd - rb.visibleStart) * 30), 'a re-timed clip takes its timeline length');
+  assert.equal(otio.tracks.children[0].children[1].effects[0].time_scalar, 1.5, 'and the speed is a LinearTimeWarp');
   assert.throws(() => exportTimeline({ format: 'aaf', clips, sources }), /format/);
 });
 

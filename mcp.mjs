@@ -53,7 +53,7 @@ const cancelled = new Set();
 let initialized = false, ready = false, protocol = '2025-06-18';
 
 function toolResult(id, result) {
-  const visual = ['frame', 'storyboard', 'watch'].find(key => result?.[key]?.imageBase64) ?? null;
+  const visual = ['frame', 'storyboard', 'watch', 'sheet'].find(key => result?.[key]?.imageBase64) ?? null;
   // Structured content (2025-06-18) lets clients read fields without parsing the text block.
   const structured = value => (protocol >= '2025-06-18' && value && typeof value === 'object' && !Array.isArray(value) ? { structuredContent: value } : {});
   if (visual) {

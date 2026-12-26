@@ -1,4 +1,5 @@
 import { normalizeSfx, normalizeAudioRepair } from './polish.mjs';
+import { normalizeTracks } from './track.mjs';
 import { normalizeRegions, normalizeBleeps, normalizeMaskWords } from './pro.mjs';
 import path from 'node:path';
 import { StudioError } from './paths.mjs';
@@ -129,6 +130,7 @@ export function normalizeOptions(value = {}) {
     lut: text(value.lut, 1000), lutStrength: bounded(value.lutStrength, 1, 0, 1, 'LUT strength'),
     progressBar: oneOf(value.progressBar, 'off', ['off', 'bottom', 'top'], 'Progress bar'),
     waveform: oneOf(value.waveform, 'off', ['off', 'bottom', 'center', 'top'], 'Waveform'),
+    tracks: (() => { try { return normalizeTracks(value.tracks ?? []); } catch (e) { throw new StudioError('INVALID_TRACK', e.message); } })(),
     regions: (() => { try { return normalizeRegions(value.regions ?? []); } catch (e) { throw new StudioError('INVALID_REGION', e.message); } })(),
     bleeps: (() => { try { return normalizeBleeps(value.bleeps ?? []); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); } })(),
     maskWords: (() => { try { return normalizeMaskWords(value.maskWords ?? []); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); } })(),
@@ -188,7 +190,7 @@ export function validateClips(rows, sources) {
       id, label: text(row.label, 60),
       ...normalizeTransform(row), ...normalizeTransition(index === 0 ? {} : row), ...normalizeColor(row),
       sourceIndex, source: source.file, sourceName: path.basename(source.file),
-      start, end, duration, speed, gain, sourceDuration: end - start, hasAudio: Boolean(source.hasAudio), ...(audioShift && index ? { audioShift } : {}), ...(stabilize ? { stabilize } : {}),
+      start, end, duration, speed, gain, sourceDuration: end - start, hasAudio: Boolean(source.hasAudio), ...(audioShift && index ? { audioShift } : {}), ...(stabilize ? { stabilize } : {}), ...(row.locked === true ? { locked: true } : {}), ...(typeof row.follow === 'string' && /^[a-z0-9]{1,24}$/.test(row.follow) && row.framing === 'fill' ? { follow: row.follow } : {}),
       timelineStart: timeline, order: index + 1,
     };
     clip.overlap = index === 0 ? 0 : overlapOf(clips[index - 1], clip);

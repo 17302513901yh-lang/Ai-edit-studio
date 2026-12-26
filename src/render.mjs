@@ -58,6 +58,7 @@ function encoderArguments(capabilities, preview, maxBytes, duration) {
 }
 
 import { filterColors } from './render-colors.mjs';
+import { trackedRegions, movingRegionFilter, framingAt, followPath, pathExpression, normalizeTracks } from './track.mjs';
 import { regionFilter, regionsForFrame, framingMap, timelineRanges, maskText, maskWordList, censorSet, normalizeRegions, normalizeBleeps } from './pro.mjs';
 export { filterColors };
 import { buildAss, fontFamily } from './captions-ass.mjs';
@@ -152,7 +153,7 @@ export function buildFilter(plan, {
   voiceEnhance = 'off', loudnessTarget = null, overlays = [], overlayInputs = [], overlayAudioInputs = [],
   stage = 'full', programAudioInput = 1,
   lutFile = null, lutStrength = 1, progressBar = 'off', timeOffset = 0, programDuration = null, sfxInputIndex = null, audioRepair = null, legacyTemperature = false,
-  masterLimiter = true, regions = [], bleeps = [], waveform = 'off',
+  masterLimiter = true, regions = [], tracks = [], bleeps = [], waveform = 'off',
   videoInputs = plan.clips.map((_, i) => i), audioInputs = plan.clips.map((_, i) => i),
 }) {
   const lines = [];
@@ -160,6 +161,7 @@ export function buildFilter(plan, {
   const starts = []; { let t = 0; plan.clips.forEach((clip, i) => { t -= i ? overlapOf(plan.clips[i - 1], clip) : 0; starts.push(t); t += clip.duration; }); }
   const frameAt = t => Math.round(t * fps + 1e-6);
   const frames = plan.clips.map((clip, i) => frameAt(starts[i] + clip.duration) - frameAt(starts[i]));
+  const paths = plan.clips.map(clip => { const track = clip.follow && clip.framing === 'fill' ? tracks.find(k => k.id === clip.follow && k.sourceIndex === clip.sourceIndex) : null; return track ? followPath(track, clip, normalizeTransform(clip), width / height) : null; });
   // Stages: "full" = one pass. Long edits: "segment" renders a run of shots with the picture finishing
   // (grade, text, captions, layers, logo) in segment time, keeping its raw sound; "audio" is the finishing
   // pass that mixes the concatenated programme sound (input programAudioInput) while the picture is copied.
@@ -198,8 +200,10 @@ export function buildFilter(plan, {
       const z0 = transform.zoom, z1 = transform.zoomEnd, zmax = Math.max(z0, z1);
       // Focus point, optionally panning (eased) from focusX/Y to focusXEnd/YEnd: smart reframe follows the action.
       const pan = (a, b, time) => a === b ? String(a) : `(${a}+(${(b - a).toFixed(4)})*(st(0,clip(${time}/${duration},0,1))*ld(0)*(3-2*ld(0))))`;
-      const fx = pan(transform.focusX, transform.focusXEnd, 't'), fy = pan(transform.focusY, transform.focusYEnd, 't');
-      const zfx = pan(transform.focusX, transform.focusXEnd, 'ot'), zfy = pan(transform.focusY, transform.focusYEnd, 'ot');
+      // A shot that follows a tracked subject: the crop glides along the measured path instead of a straight pan.
+      const path = paths[index], along = (k, time, fallback) => (path ? `(${pathExpression(path.map(p => [p[0], p[k]]), time)})` : fallback);
+      const fx = along(1, 't', pan(transform.focusX, transform.focusXEnd, 't')), fy = along(2, 't', pan(transform.focusY, transform.focusYEnd, 't'));
+      const zfx = along(1, 'ot', pan(transform.focusX, transform.focusXEnd, 'ot')), zfy = along(2, 'ot', pan(transform.focusY, transform.focusYEnd, 'ot'));
       if (z0 === z1) {
         lines.push(`[${videoInput}]trim=duration=${duration},fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,scale=trunc(iw*${z0.toFixed(4)}/2)*2:trunc(ih*${z0.toFixed(4)}/2)*2:flags=lanczos,crop=${width}:${height}:x='(iw-ow)*${fx}':y='(ih-oh)*${fy}',setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[vq${index}]`);
       } else {
@@ -325,7 +329,7 @@ export function buildFilter(plan, {
       videoChain = '[lutD]null';
     }
   }
-  if (regions.length) {
+  if (regions.length || tracks.some(k => k.mode !== 'none')) {
     // Redaction (blur / pixelate / box): on the graded picture, under every text and caption.
     // Regions are drawn on the widescreen frame; each shot maps them through its own framing in this output, so a
     // vertical, square or ultrawide render hides the same picture content as the widescreen one.
@@ -335,11 +339,18 @@ export function buildFilter(plan, {
       : [{ cover: false }];
     const mapped = regionsForFrame(regions, plan.clips, plan.clips.map((c, i) => [offset + starts[i], offset + starts[i] + c.duration]), clip => {
       const t = normalizeTransform(clip), a = Number(clip.sourceAspect) || 16 / 9;
-      const outStates = t.framing === 'fill' ? states(t) : [{ cover: Boolean(fill) && !vertical }];
+      const path = paths[plan.clips.indexOf(clip)];
+      const outStates = t.framing === 'fill' ? (path ? path.map(p => ({ cover: true, zoom: t.zoom + (t.zoomEnd - t.zoom) * Math.min(1, p[0] / clip.duration), focusX: p[1], focusY: p[2] })) : states(t)) : [{ cover: Boolean(fill) && !vertical }];
       return { ref: states(t).map(s => framingMap(a, 16 / 9, s)), out: outStates.map(s => framingMap(a, aspect, s)) };
     });
     const covered = regionFilter(mapped, { input: 'rgin', width, height, offset, duration: plan.actualDuration });
-    if (covered.lines.length) { lines.push(`${videoChain}[rgin]`); lines.push(...covered.lines); videoChain = `[${covered.output}]null`; }
+    // Areas that follow a subject: measured on the source, mapped through each shot's framing at every moment.
+    const moving = trackedRegions(tracks, plan.clips, plan.clips.map((c, i) => [offset + starts[i], offset + starts[i] + c.duration]),
+      (clip, p) => framingAt(clip, normalizeTransform(clip), p, aspect, { cover: Boolean(fill) && !vertical, path: paths[plan.clips.indexOf(clip)] }));
+    const tracked = movingRegionFilter(moving, { input: covered.output, width, height, offset, duration: plan.actualDuration,
+      // under a full-frame layer the subject is not in the picture
+      hidden: overlays.filter((o, k) => o.mode === 'full' && !o.key && overlayInputs[k] != null).map(o => [offset + o.at + (o.fade ?? 0), offset + o.at + (o.end - o.start) - (o.fade ?? 0)]) });
+    if (covered.lines.length || tracked.lines.length) { lines.push(`${videoChain}[rgin]`); lines.push(...covered.lines, ...tracked.lines); videoChain = `[${tracked.output}]null`; }
   }
   if (title && drawtext) {
     const font = fontFile ? `fontfile='${filterPath(fontFile)}':` : '';
@@ -563,7 +574,7 @@ export async function renderTrailer(plan, {
   captionAnimation = 'none', captionCase = 'normal', voiceEnhance = 'off', loudnessTarget = null, overlayClips = [],
   segmented = 'auto', cacheDir = null, segmentOptions = {},
   lut = '', lutStrength = 1, progressBar = 'off', sfx = [], audioRepair = null, sections = [], markers = [], chapters = 'auto',
-  regions = [], bleeps = [], maskWords = [], waveform = 'off',
+  regions = [], tracks = [], bleeps = [], maskWords = [], waveform = 'off',
   tools = findFfmpegTools(),
   onProgress,
 } = {}) {
@@ -581,7 +592,8 @@ export async function renderTrailer(plan, {
   const masked = censorSet(maskWords);
   const mappedCaptions = mapCaptions(normalizeCaptions(captions), plan.clips, captionOffset)
     .map(c => (masked.size ? { ...c, text: maskText(c.text, masked), ...(c.words ? { words: maskWordList(c.words, masked) } : {}) } : c));
-  let cleanRegions, timelineBleeps;
+  let cleanRegions, cleanTracks, timelineBleeps;
+  try { cleanTracks = normalizeTracks(tracks); } catch (e) { throw new StudioError('INVALID_TRACK', e.message); }
   try { cleanRegions = normalizeRegions(regions); } catch (e) { throw new StudioError('INVALID_REGION', e.message); }
   try { timelineBleeps = timelineRanges(normalizeBleeps(bleeps), plan.clips, audioWindows(plan.clips)); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); }
   // Also guard callers of the standalone renderer, which may bypass Studio validation.
@@ -691,7 +703,7 @@ export async function renderTrailer(plan, {
   })();
   const filterOption = file => (ffmpegInfo.capabilities.fileOptions === false ? ['-filter_complex_script', file] : ['-/filter_complex', file]);
   const filterBase = { width, height, fps: outputFps, fontFile, drawtext: ffmpegInfo.capabilities.drawtext, labelFile, label, vertical, cinematic, fill, colors, logoPosition, logoScale, logoOpacity, fontsDir,
-    lutFile, lutStrength, progressBar, programDuration: total, legacyTemperature, regions: cleanRegions, waveform,
+    lutFile, lutStrength, progressBar, programDuration: total, legacyTemperature, regions: cleanRegions, tracks: cleanTracks, waveform,
     captionStyle: ['box', 'bold', 'minimal'].includes(captionStyle) ? captionStyle : 'box', captionPosition: ['low', 'middle', 'high'].includes(captionPosition) ? captionPosition : 'low' };
   let videoInputs = [], audioInputs = [], segmentReport = null, segmentIntro = null, segmentOutro = null;
   if (segments) {
@@ -851,7 +863,7 @@ export async function renderTrailer(plan, {
     voiceEnhance: ['off', 'light', 'strong'].includes(voiceEnhance) ? voiceEnhance : 'off', loudnessTarget: Number.isFinite(Number(loudnessTarget)) && loudnessTarget !== null ? Math.max(-24, Math.min(-9, Number(loudnessTarget))) : null,
     overlays: overlayClips, overlayInputs, overlayAudioInputs, stage: segments ? 'audio' : 'full', programAudioInput: 1,
     lutFile, lutStrength, progressBar, programDuration: plan.actualDuration, legacyTemperature, sfxInputIndex, audioRepair,
-    regions: cleanRegions, waveform, bleeps: timelineBleeps,
+    regions: cleanRegions, tracks: cleanTracks, waveform, bleeps: timelineBleeps,
     captionStyle: ['box', 'bold', 'minimal'].includes(captionStyle) ? captionStyle : 'box',
     captionPosition: ['low', 'middle', 'high'].includes(captionPosition) ? captionPosition : 'low',
   });

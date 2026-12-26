@@ -1,6 +1,7 @@
 // Audio sync between recordings (multicam, separate audio recorder): onset envelopes at 100 Hz,
 // cross-correlated with an FFT. Returns how many seconds later each source started than the reference.
 import { spawn } from 'node:child_process';
+import { endWithJob, jobStopped } from './process.mjs';
 import { StudioError } from './paths.mjs';
 import { findFfmpegTools } from './ffmpeg.mjs';
 
@@ -9,14 +10,15 @@ const RATE = 4000, HOP = 40; // 100 envelope values per second
 /** Mono 4 kHz decode of the first `seconds` (from `start`). */
 export function decodeEnvelope(file, { start = 0, seconds = 600, tools = findFfmpegTools() } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-ss', String(start), '-t', String(seconds), '-protocol_whitelist', 'file,pipe', '-i', file,
-      '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true });
+    const child = endWithJob(spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-ss', String(start), '-t', String(seconds), '-protocol_whitelist', 'file,pipe', '-i', file,
+      '-vn', '-ac', '1', '-ar', String(RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true }));
     const chunks = []; let size = 0, err = '';
     const timer = setTimeout(() => { child.kill(); reject(new StudioError('SYNC_TIMEOUT', 'Reading the audio took too long.')); }, 10 * 60_000);
     child.stdout.on('data', c => { chunks.push(c); size += c.length; });
     child.stderr.on('data', c => { err = (err + c).slice(-1500); });
     child.on('error', e => { clearTimeout(timer); reject(e); });
     child.on('close', () => {
+      if (child.stoppedByJob) { clearTimeout(timer); return reject(jobStopped()); }
       clearTimeout(timer);
       const buf = Buffer.concat(chunks), n = Math.floor(buf.length / 2 / HOP);
       if (n < 200) return reject(new StudioError('SYNC_NO_AUDIO', `Too little audio to sync. ${err.trim()}`.trim()));
