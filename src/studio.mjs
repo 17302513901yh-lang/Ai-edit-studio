@@ -1847,11 +1847,12 @@ export async function importTimeline(request = {}) {
 
   // Options: our own export brings its settings back; from other editors music, voice, titles and markers come along.
   const own = timeline.own?.options && built.ownShots ? timeline.own.options : null, options = {};
-  if (own) for (const [k, v] of Object.entries(own)) if (!['overlays', 'texts', 'markers', 'music', 'narration', 'logo', 'lut', 'brand', 'tracks', 'captions', 'bleeps'].includes(k)) options[k] = v;
+  if (own) for (const [k, v] of Object.entries(own)) if (!['overlays', 'texts', 'markers', 'music', 'narration', 'logo', 'lut', 'brand', 'tracks', 'insets', 'captions', 'bleeps'].includes(k)) options[k] = v;
   if (own) {
     // Source-timed lists refer to sources by number; the numbers can differ now.
     const moved = new Map((timeline.own.sources ?? []).map(s => [s.index, byFile.get(located.get(mediaKey({ file: pathOfUrl(s.file), name: s.name })))]));
     for (const k of ['tracks', 'captions', 'bleeps']) if (Array.isArray(own[k])) options[k] = own[k].filter(x => Number.isInteger(moved.get(x.sourceIndex))).map(x => ({ ...x, sourceIndex: moved.get(x.sourceIndex) }));
+    if (Array.isArray(own.insets)) options.insets = own.insets.filter(x => x.sourceIndex === undefined || Number.isInteger(moved.get(x.sourceIndex))).map(x => (x.sourceIndex === undefined ? x : { ...x, sourceIndex: moved.get(x.sourceIndex) }));
     for (const k of ['music', 'narration', 'logo', 'lut']) if (own[k]) { if (await fs.stat(own[k]).catch(() => null)) options[k] = own[k]; else built.skipped.push(`${k}: ${own[k]} is not there (anymore).`); }
     if (own.brand) { try { await getBrand(own.brand); options.brand = own.brand; } catch { built.skipped.push(`Brand kit "${own.brand}" does not exist here.`); } }
     options.texts = own.texts ?? [];
@@ -2874,7 +2875,7 @@ async function watchExport(project, item, { platform = null, draft = false } = {
       else {
         const shift = rows => rows.map(r => ({ ...r, start: r.start + intro, end: r.end + intro }));
         const cues = mapCaptions(normalizeCaptions(options.captions ?? []), clips, Number(options.captionOffset) || 0);
-        const picture = await watchPicture({ file: item.output, width: qc.width, height: qc.height, vertical: qc.width <= qc.height, duration: intro + total,
+        const picture = await watchPicture({ file: item.output, width: qc.width, height: qc.height, vertical: qc.width <= qc.height, duration: intro + total, start: intro, fixed: { title: options.title, endTitle: options.endTitle, label: options.label },
           texts: shift(normalizeTexts(options.texts ?? []).filter(t => t.start < total - 0.05).map(t => ({ ...t, end: Math.min(t.end, total) }))), cues: shift(cues),
           captionStyle: ['box', 'bold', 'minimal'].includes(options.captionStyle) ? options.captionStyle : 'box', captionPosition: ['low', 'middle', 'high'].includes(options.captionPosition) ? options.captionPosition : 'low',
           captionAnimation: options.captionAnimation ?? 'none', captionCase: options.captionCase ?? 'normal', colors: look.colors ?? {}, fontFile,
@@ -2882,9 +2883,10 @@ async function watchExport(project, item, { platform = null, draft = false } = {
           platform, dir: path.join(folder(id), 'watch', 'tmp'), tools, hasAss: caps.ass !== false });
         // text indexes and times are those of the edit (the intro only moved where we looked): the times of the fixes too
         extra.push(...picture.issues.map(i => toTimeline(i, intro)));
-        Object.assign(watched, { frames: picture.measured.frames, texts: picture.measured.texts, captions: picture.measured.captions, safeZone: picture.measured.safeZone, size: picture.measured.size });
+        Object.assign(watched, { frames: picture.measured.frames, texts: picture.measured.texts, fixed: picture.measured.fixed, captions: picture.measured.captions, safeZone: picture.measured.safeZone, size: picture.measured.size });
         if (platform && !picture.measured.safeZone && SAFE_ZONES[platform]) watched.skipped.push(`${platform} interface zones: they are for a 9:16 render, this one is ${qc.width}×${qc.height}`);
-        if (options.title || options.endTitle || options.label) watched.skipped.push('the fixed opening title, end title and label (only texts and captions are measured)');
+        const part = [picture.measured.texts, picture.measured.fixed, picture.measured.captions], all = part.reduce((a, x) => a + x.total, 0), seen = part.reduce((a, x) => a + x.measured, 0);
+        if (all) watched.coverage = { onScreen: all, measured: seen, percent: Math.round(100 * seen / all) };
       }
     } catch (e) { watched.skipped.push(`text and captions: ${e.message}`); }
   }

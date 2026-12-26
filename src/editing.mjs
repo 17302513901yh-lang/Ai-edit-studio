@@ -1,6 +1,6 @@
 import { normalizeSfx, normalizeAudioRepair } from './polish.mjs';
 import { normalizeTracks } from './track.mjs';
-import { normalizeRegions, normalizeBleeps, normalizeMaskWords } from './pro.mjs';
+import { normalizeInsets, normalizeRegions, normalizeBleeps, normalizeMaskWords } from './pro.mjs';
 import path from 'node:path';
 import { StudioError } from './paths.mjs';
 import { buildTrailerPlan } from './planner.mjs';
@@ -131,6 +131,7 @@ export function normalizeOptions(value = {}) {
     progressBar: oneOf(value.progressBar, 'off', ['off', 'bottom', 'top'], 'Progress bar'),
     waveform: oneOf(value.waveform, 'off', ['off', 'bottom', 'center', 'top'], 'Waveform'),
     tracks: (() => { try { return normalizeTracks(value.tracks ?? []); } catch (e) { throw new StudioError('INVALID_TRACK', e.message); } })(),
+    insets: (() => { try { return normalizeInsets(value.insets ?? []); } catch (e) { throw new StudioError('INVALID_INSET', e.message); } })(),
     regions: (() => { try { return normalizeRegions(value.regions ?? []); } catch (e) { throw new StudioError('INVALID_REGION', e.message); } })(),
     bleeps: (() => { try { return normalizeBleeps(value.bleeps ?? []); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); } })(),
     maskWords: (() => { try { return normalizeMaskWords(value.maskWords ?? []); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); } })(),

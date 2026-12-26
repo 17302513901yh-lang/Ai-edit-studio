@@ -7,7 +7,7 @@ import { findFfmpegTools, inspectFfmpeg, verifyVideo, probeMedia, filterComplexF
 import { runProcess } from './process.mjs';
 import { normalizeFinish, normalizeTransform, normalizeTransition, colorFilter, gradeFilter } from './finishing.mjs';
 import { audioRepairChain, SFX } from './polish.mjs';
-import { overlapOf, normalizeTexts } from '../public/edit-ops.js';
+import { overlapOf, normalizeTexts, insetBox } from '../public/edit-ops.js';
 import { normalizeCaptions, mapCaptions, toSrt } from '../public/captions.js';
 import { chapterMarks, chapterMetadata } from './longform.mjs';
 
@@ -59,7 +59,7 @@ function encoderArguments(capabilities, preview, maxBytes, duration) {
 
 import { filterColors } from './render-colors.mjs';
 import { trackedRegions, movingRegionFilter, framingAt, followPath, pathExpression, normalizeTracks } from './track.mjs';
-import { regionFilter, regionsForFrame, framingMap, timelineRanges, maskText, maskWordList, censorSet, normalizeRegions, normalizeBleeps } from './pro.mjs';
+import { regionFilter, regionsForFrame, framingMap, timelineRanges, maskText, maskWordList, censorSet, normalizeRegions, normalizeBleeps, normalizeInsets } from './pro.mjs';
 export { filterColors };
 import { buildAss, fontFamily } from './captions-ass.mjs';
 
@@ -135,6 +135,18 @@ const VOICE = {
   strong: 'highpass=f=90,afftdn=nr=18:nf=-40:tn=1,equalizer=f=250:t=q:w=1:g=-2,equalizer=f=3200:t=q:w=1.2:g=3,deesser=i=0.45,acompressor=threshold=0.18:ratio=3:attack=5:release=90,',
 };
 
+/** drawtext style of the three fixed texts (options title, label and endTitle). studio_watch draws them with the same line. */
+export function fixedDrawStyle(kind, text, width, colors = {}, cinematic = false) {
+  const size = share => Math.max(12, Math.min(width / share, width * 0.88 / Math.max(1, text.length * 0.62))).toFixed(1);
+  if (kind === 'label') return `fontcolor=${filterColors(colors).accent}:fontsize=w/52:box=1:boxcolor=black@0.5:boxborderw=10:x=w-text_w-w*0.04:y=h*0.04`;
+  if (kind === 'endTitle') return `fontcolor=white:fontsize=${size(28)}:box=1:boxcolor=black@0.55:boxborderw=16:x=(w-text_w)/2:y=h*0.8`;
+  return `fontcolor=white:fontsize=${size(26)}:borderw=3:bordercolor=black@0.65:x=${cinematic ? 'w*0.065' : '(w-text_w)/2'}:y=h*${cinematic ? '0.16' : '0.78'}`;
+}
+/** How the widescreen monitor frames a shot, at its start and its end: hidden areas are drawn on that frame. */
+const monitorStates = t => (t.framing === 'fill'
+  ? [{ cover: true, zoom: t.zoom, focusX: t.focusX, focusY: t.focusY }, { cover: true, zoom: t.zoomEnd, focusX: t.focusXEnd, focusY: t.focusYEnd }]
+  : [{ cover: false }]);
+
 export function buildFilter(plan, {
   width,
   height,
@@ -153,7 +165,7 @@ export function buildFilter(plan, {
   voiceEnhance = 'off', loudnessTarget = null, overlays = [], overlayInputs = [], overlayAudioInputs = [],
   stage = 'full', programAudioInput = 1,
   lutFile = null, lutStrength = 1, progressBar = 'off', timeOffset = 0, programDuration = null, sfxInputIndex = null, audioRepair = null, legacyTemperature = false,
-  masterLimiter = true, regions = [], tracks = [], bleeps = [], waveform = 'off',
+  masterLimiter = true, regions = [], tracks = [], insets = [], bleeps = [], waveform = 'off',
   videoInputs = plan.clips.map((_, i) => i), audioInputs = plan.clips.map((_, i) => i),
 }) {
   const lines = [];
@@ -196,6 +208,9 @@ export function buildFilter(plan, {
     const color = colorFilter(clip, { legacyTemperature });
     lines.push('[' + videoInput + ']setpts=(PTS-STARTPTS)/' + speed + (transform.mirror ? ',hflip' : '') + (color ? ',' + color : '') + '[timed' + index + ']');
     videoInput = 'timed' + index;
+    // Insets: parts of the same picture (face cam, map, score) that an upright frame shows a second time.
+    const pinned = height > width * 1.1 ? insets.filter(g => g.sourceIndex === undefined || g.sourceIndex === clip.sourceIndex) : [];
+    if (pinned.length) { lines.push(`[${videoInput}]split=${pinned.length + 1}[main${index}]${pinned.map((_, k) => `[pin${index}_${k}]`).join('')}`); videoInput = `main${index}`; }
     if (transform.framing === 'fill') {
       const z0 = transform.zoom, z1 = transform.zoomEnd, zmax = Math.max(z0, z1);
       // Focus point, optionally panning (eased) from focusX/Y to focusXEnd/YEnd: smart reframe follows the action.
@@ -224,9 +239,19 @@ export function buildFilter(plan, {
     } else {
       lines.push(`[${videoInput}]trim=duration=${duration},fps=${fps},scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[vq${index}]`);
     }
+    pinned.forEach((g, k) => {
+      const box = insetBox(g, Number(clip.sourceAspect) || 16 / 9, width, height), w = Math.round(box.w * width), h = Math.round(box.h * height), gx = transform.mirror ? 1 - g.x - g.w : g.x;
+      lines.push(`[pin${index}_${k}]trim=duration=${duration},fps=${fps},settb=AVTB,setpts=PTS-STARTPTS,crop=iw*${g.w}:ih*${g.h}:iw*${gx.toFixed(4)}:ih*${g.y},scale=${w}:${h}:flags=lanczos,setsar=1,format=yuv420p[pic${index}_${k}]`);
+      // What is hidden in the edit is hidden here too: areas are mapped onto this part of the picture.
+      const from = (Number(timeOffset) || 0) + starts[index], map = { kx: 1 / g.w, bx: -gx / g.w, ky: 1 / g.h, by: -g.y / g.h };
+      const still = regionFilter(regionsForFrame(regions, [clip], [[from, from + clip.duration]], c => ({ ref: monitorStates(transform).map(s => framingMap(Number(c.sourceAspect) || 16 / 9, 16 / 9, s)), out: [map] })),
+        { input: `pic${index}_${k}`, width: w, height: h, offset: from, duration: clip.duration, prefix: `pr${index}_${k}_` });
+      const moving = movingRegionFilter(trackedRegions(tracks, [clip], [[from, from + clip.duration]], () => map), { input: still.output, width: w, height: h, offset: from, duration: clip.duration, prefix: `pm${index}_${k}_` });
+      lines.push(...still.lines, ...moving.lines, `[vq${index}${k ? `_${k}` : ''}][${moving.output}]overlay=x=${Math.round(box.x * width)}:y=${Math.round(box.y * height)}:eof_action=repeat[vq${index}_${k + 1}]`);
+    });
     // Frame-exact placement: each shot gets exactly the frames between its rounded start and end on the
     // timeline, so cuts never drift from the plan (and from captions, voice and music) however many shots.
-    lines.push(`[vq${index}]tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames[index]},setpts=PTS-STARTPTS[v${index}]`);
+    lines.push(`[vq${index}${pinned.length ? `_${pinned.length}` : ''}]tpad=stop=-1:stop_mode=clone,trim=end_frame=${frames[index]},setpts=PTS-STARTPTS[v${index}]`);
     }
     if (clip.hasAudio) {
       // Timestamps are rebuilt from the sample count AFTER padding: a shot that runs into the end of
@@ -334,9 +359,7 @@ export function buildFilter(plan, {
     // Regions are drawn on the widescreen frame; each shot maps them through its own framing in this output, so a
     // vertical, square or ultrawide render hides the same picture content as the widescreen one.
     const offset = Number(timeOffset) || 0, aspect = width / height;
-    const states = t => t.framing === 'fill'
-      ? [{ cover: true, zoom: t.zoom, focusX: t.focusX, focusY: t.focusY }, { cover: true, zoom: t.zoomEnd, focusX: t.focusXEnd, focusY: t.focusYEnd }]
-      : [{ cover: false }];
+    const states = monitorStates;
     const mapped = regionsForFrame(regions, plan.clips, plan.clips.map((c, i) => [offset + starts[i], offset + starts[i] + c.duration]), clip => {
       const t = normalizeTransform(clip), a = Number(clip.sourceAspect) || 16 / 9;
       const path = paths[plan.clips.indexOf(clip)];
@@ -354,9 +377,8 @@ export function buildFilter(plan, {
   }
   if (title && drawtext) {
     const font = fontFile ? `fontfile='${filterPath(fontFile)}':` : '';
-    const titleSize = Math.max(12, Math.min(width / 26, width * 0.88 / Math.max(1, title.length * 0.62)));
     const titleTiming = cinematic ? "alpha='min(1,t/0.6)*min(1,max(0,(4.5-t)/0.8))':enable='between(t,0,4.5)'" : "enable='between(t,0,3)'";
-    videoChain += `,drawtext=${font}textfile='${filterPath(titleFile)}':expansion=none:fontcolor=white:fontsize=${titleSize.toFixed(1)}:borderw=3:bordercolor=black@0.65:x=${cinematic ? 'w*0.065' : '(w-text_w)/2'}:y=h*${cinematic ? '0.16' : '0.78'}:${titleTiming}`;
+    videoChain += `,drawtext=${font}textfile='${filterPath(titleFile)}':expansion=none:${fixedDrawStyle('title', title, width, colors, cinematic)}:${titleTiming}`;
   }
   const font = fontFile ? `fontfile='${filterPath(fontFile)}':` : '';
   const captionLook = captionDrawStyle(captionStyle, captionPosition, width, vertical, colors);
@@ -368,8 +390,8 @@ export function buildFilter(plan, {
     const fadeIn = Math.min(0.35, (item.end - item.start) / 3).toFixed(3);
     videoChain += `,drawtext=${font}textfile='${filterPath(item.file)}':expansion=none:${textDrawStyle(item.style, item.position, width, vertical, colors)}:alpha='min(1,(t-${item.start.toFixed(3)})/${fadeIn})*min(1,(${item.end.toFixed(3)}-t)/${fadeIn})':enable='gte(t,${item.start.toFixed(3)})*lt(t,${item.end.toFixed(3)})'`;
   }
-  if (label && drawtext) videoChain += `,drawtext=${font}textfile='${filterPath(labelFile)}':expansion=none:fontcolor=${filterColors(colors).accent}:fontsize=w/52:box=1:boxcolor=black@0.5:boxborderw=10:x=w-text_w-w*0.04:y=h*0.04`;
-  if (endTitle && drawtext) videoChain += `,drawtext=${font}textfile='${filterPath(endTitleFile)}':expansion=none:fontcolor=white:fontsize=${Math.max(12, Math.min(width / 28, width * 0.88 / Math.max(1, endTitle.length * 0.62))).toFixed(1)}:box=1:boxcolor=black@0.55:boxborderw=16:x=(w-text_w)/2:y=h*0.8:enable='gte(t,${Math.max(3, plan.actualDuration - 3).toFixed(3)})'`;
+  if (label && drawtext) videoChain += `,drawtext=${font}textfile='${filterPath(labelFile)}':expansion=none:${fixedDrawStyle('label', label, width, colors)}`;
+  if (endTitle && drawtext) videoChain += `,drawtext=${font}textfile='${filterPath(endTitleFile)}':expansion=none:${fixedDrawStyle('endTitle', endTitle, width, colors)}:enable='gte(t,${Math.max(3, plan.actualDuration - 3).toFixed(3)})'`;
   if (logoInputIndex != null) {
     lines.push(`${videoChain}[branded]`);
     const scale = Math.max(0.05, Math.min(0.4, Number(logoScale) || 0.13)), opacity = Math.max(0.1, Math.min(1, Number(logoOpacity) || 1));
@@ -574,7 +596,7 @@ export async function renderTrailer(plan, {
   captionAnimation = 'none', captionCase = 'normal', voiceEnhance = 'off', loudnessTarget = null, overlayClips = [],
   segmented = 'auto', cacheDir = null, segmentOptions = {},
   lut = '', lutStrength = 1, progressBar = 'off', sfx = [], audioRepair = null, sections = [], markers = [], chapters = 'auto',
-  regions = [], tracks = [], bleeps = [], maskWords = [], waveform = 'off',
+  regions = [], tracks = [], insets = [], bleeps = [], maskWords = [], waveform = 'off',
   tools = findFfmpegTools(),
   onProgress,
 } = {}) {
@@ -592,7 +614,8 @@ export async function renderTrailer(plan, {
   const masked = censorSet(maskWords);
   const mappedCaptions = mapCaptions(normalizeCaptions(captions), plan.clips, captionOffset)
     .map(c => (masked.size ? { ...c, text: maskText(c.text, masked), ...(c.words ? { words: maskWordList(c.words, masked) } : {}) } : c));
-  let cleanRegions, cleanTracks, timelineBleeps;
+  let cleanRegions, cleanTracks, cleanInsets, timelineBleeps;
+  try { cleanInsets = normalizeInsets(insets); } catch (e) { throw new StudioError('INVALID_INSET', e.message); }
   try { cleanTracks = normalizeTracks(tracks); } catch (e) { throw new StudioError('INVALID_TRACK', e.message); }
   try { cleanRegions = normalizeRegions(regions); } catch (e) { throw new StudioError('INVALID_REGION', e.message); }
   try { timelineBleeps = timelineRanges(normalizeBleeps(bleeps), plan.clips, audioWindows(plan.clips)); } catch (e) { throw new StudioError('INVALID_BLEEP', e.message); }
@@ -703,7 +726,7 @@ export async function renderTrailer(plan, {
   })();
   const filterOption = file => (ffmpegInfo.capabilities.fileOptions === false ? ['-filter_complex_script', file] : ['-/filter_complex', file]);
   const filterBase = { width, height, fps: outputFps, fontFile, drawtext: ffmpegInfo.capabilities.drawtext, labelFile, label, vertical, cinematic, fill, colors, logoPosition, logoScale, logoOpacity, fontsDir,
-    lutFile, lutStrength, progressBar, programDuration: total, legacyTemperature, regions: cleanRegions, tracks: cleanTracks, waveform,
+    lutFile, lutStrength, progressBar, programDuration: total, legacyTemperature, regions: cleanRegions, tracks: cleanTracks, insets: cleanInsets, waveform,
     captionStyle: ['box', 'bold', 'minimal'].includes(captionStyle) ? captionStyle : 'box', captionPosition: ['low', 'middle', 'high'].includes(captionPosition) ? captionPosition : 'low' };
   let videoInputs = [], audioInputs = [], segmentReport = null, segmentIntro = null, segmentOutro = null;
   if (segments) {
@@ -863,7 +886,7 @@ export async function renderTrailer(plan, {
     voiceEnhance: ['off', 'light', 'strong'].includes(voiceEnhance) ? voiceEnhance : 'off', loudnessTarget: Number.isFinite(Number(loudnessTarget)) && loudnessTarget !== null ? Math.max(-24, Math.min(-9, Number(loudnessTarget))) : null,
     overlays: overlayClips, overlayInputs, overlayAudioInputs, stage: segments ? 'audio' : 'full', programAudioInput: 1,
     lutFile, lutStrength, progressBar, programDuration: plan.actualDuration, legacyTemperature, sfxInputIndex, audioRepair,
-    regions: cleanRegions, tracks: cleanTracks, waveform, bleeps: timelineBleeps,
+    regions: cleanRegions, tracks: cleanTracks, insets: cleanInsets, waveform, bleeps: timelineBleeps,
     captionStyle: ['box', 'bold', 'minimal'].includes(captionStyle) ? captionStyle : 'box',
     captionPosition: ['low', 'middle', 'high'].includes(captionPosition) ? captionPosition : 'low',
   });

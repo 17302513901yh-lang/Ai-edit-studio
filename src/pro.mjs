@@ -2,7 +2,7 @@
 // the ship gate (studio_check), render estimates, story variables and caption localisation.
 // No FFmpeg and no project state in here, so every function is unit-testable.
 import { bare, splitWords } from '../public/transcript.js';
-import { layout, LIMITS, framingMap } from '../public/edit-ops.js';
+import { layout, LIMITS, framingMap, INSET_POSITIONS } from '../public/edit-ops.js';
 export { framingMap };
 import { sentences } from './clips.mjs';
 
@@ -197,6 +197,19 @@ export function normalizeRegions(rows = []) {
     const color = g?.color === undefined || g.color === '' ? '#000000' : String(g.color).toLowerCase();
     if (!/^#[0-9a-f]{6}$/.test(color)) throw new Error(`Region ${i + 1}: color must be #rrggbb.`);
     return { x, y, w: Math.min(w, r3(1 - x)), h: Math.min(h, r3(1 - y)), start, end, mode, strength: g?.strength === undefined ? 0.7 : f(g.strength, 'strength'), color, label: String(g?.label ?? '').replace(/[\r\n\t]+/g, ' ').slice(0, 60) };
+  });
+}
+
+export function normalizeInsets(rows = []) {
+  if (!Array.isArray(rows) || rows.length > 3) throw new Error('At most 3 insets.');
+  return rows.map((g, i) => {
+    const f = (v, name, a = 0, b = 1) => { const x = Number(v); if (v === null || v === '' || !Number.isFinite(x) || x < a || x > b) throw new Error(`Inset ${i + 1}: ${name} must be ${a}–${b}.`); return r3(x); };
+    const x = f(g?.x, 'x'), y = f(g?.y, 'y'), w = f(g?.w, 'w', 0.02, 1), h = f(g?.h, 'h', 0.02, 1);
+    if (x + w > 1.0005 || y + h > 1.0005) throw new Error(`Inset ${i + 1}: x + w and y + h must stay inside the picture (≤ 1).`);
+    const position = g?.position ?? 'top';
+    if (!INSET_POSITIONS.includes(position)) throw new Error(`Inset ${i + 1}: position ${INSET_POSITIONS.join(', ')}.`);
+    if (g?.sourceIndex !== undefined && g.sourceIndex !== null && (!Number.isInteger(g.sourceIndex) || g.sourceIndex < 0 || g.sourceIndex >= LIMITS.sources)) throw new Error(`Inset ${i + 1}: sourceIndex is not a source.`);
+    return { x, y, w: Math.min(w, r3(1 - x)), h: Math.min(h, r3(1 - y)), position, size: g?.size === undefined ? 1 : f(g.size, 'size', 0.15, 1), ...(Number.isInteger(g?.sourceIndex) ? { sourceIndex: g.sourceIndex } : {}) };
   });
 }
 

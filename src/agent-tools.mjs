@@ -3,7 +3,7 @@ import { StudioError } from './paths.mjs';
 import { EXPORT_FPS } from './longform.mjs';
 import { EXPORT_PRESETS, MASTER_FORMATS, SOCIAL_SIZES, MAX_EXPORT_FORMATS } from './editing.mjs';
 import { TEMPLATES } from './templates.mjs';
-import { LIMITS } from '../public/edit-ops.js';
+import { LIMITS, INSET_POSITIONS } from '../public/edit-ops.js';
 import { STORY_GUIDE } from './story.mjs';
 const T = LIMITS.editSeconds, S = LIMITS.sourceSeconds, SRC = { type: 'integer', minimum: 0, maximum: LIMITS.sources - 1 };
 export const STUDIO_VERSION = '0.15.0';
@@ -59,6 +59,7 @@ const options = object({
   overlays: { type: 'array', maxItems: LIMITS.overlays, items: object({ sourceIndex: SRC, start: number(0, S), end: number(0, S), at: number(0, T), mode: choice(['full', 'pip', 'split']), position: choice(OVERLAY_POSITION_NAMES), size: number(0.15, 0.7), gain: number(0, 2), fade: number(0, 1), key: keyColor, keySimilarity: number(0.01, 1), keyBlend: number(0, 1) }, ['sourceIndex', 'start', 'end', 'at']) },
   waveform: choice(['off', 'bottom', 'center', 'top']),
   regions: { type: 'array', maxItems: 20, items: region, description: 'Redaction: blur, pixelate or box a rectangle (fractions of the frame) over a TIMELINE range. Prefer studio_redact.' },
+  insets: { type: 'array', maxItems: 3, items: object({ x: number(0, 1), y: number(0, 1), w: number(0.02, 1), h: number(0.02, 1), position: choice(INSET_POSITIONS), size: number(0.15, 1), sourceIndex: SRC }, ['x', 'y', 'w', 'h']), description: '9:16 and 4:5 renders: show a part of the SOURCE picture (face cam, map, score; fractions) again on top of the crop. size = share of the width.' },
   tracks: { type: 'array', maxItems: 20, items: { type: 'object', properties: {}, additionalProperties: true }, description: 'Areas that follow a subject: keys are [SOURCE second, x, y, w, h] in fractions of the source picture. Made by studio_track_subject.' },
   bleeps: { type: 'array', maxItems: 400, items: object({ sourceIndex: SRC, start: number(0, S), end: number(0, S), mode: choice(['bleep', 'mute']) }, ['sourceIndex', 'start', 'end']), description: 'Censored SOURCE ranges. Prefer studio_censor.' },
   maskWords: { type: 'array', maxItems: 200, items: string(40), description: 'Words starred in burned-in captions and caption exports.' },
