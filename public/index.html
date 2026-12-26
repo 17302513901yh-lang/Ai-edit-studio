@@ -9,7 +9,7 @@
 <body>
 <a class="skip" href="#app">Skip to the editor</a>
 <header class="topbar">
-  <a class="brand" href="/" title="Home"><span class="mark" aria-hidden="true">▸</span><span class="brand-name">AI EDIT <b>STUDIO</b></span><small>DIRECTOR 0.14</small></a>
+  <a class="brand" href="/" title="Home"><span class="mark" aria-hidden="true">▸</span><span class="brand-name">AI EDIT <b>STUDIO</b></span><small>DIRECTOR 0.15</small></a>
   <div class="project-bar" id="project-bar" hidden>
     <span id="project-title" class="project-title"></span>
     <span id="revision" class="chip" title="Saved revision"></span>
@@ -40,10 +40,11 @@
       <p class="lead">A real timeline with the shortcuts editors know. Transitions, colour, titles, beat sync, hook check and an
         automatic quality review. And an agent that edits with you — via MCP, HTTP or terminal, with your approval and full history.</p>
       <div class="hero-actions"><button id="welcome-new" class="primary big">Start with your footage <span>→</span></button>
+        <button id="welcome-timeline" class="ghost big" title="From Premiere, Resolve, Final Cut or another editor">Open a timeline</button>
         <button id="welcome-agent" class="ghost big">Connect your agent</button><a class="ghost big" href="launch.html">Product page ↗</a></div>
       <ul class="proof">
         <li><b>100% local</b> No upload, no account, originals stay untouched</li>
-        <li><b>Agent-native</b> 68 tools via MCP, HTTP/OpenAPI and CLI · atomic edits, storyboard & review</li>
+        <li><b>Agent-native</b> 71 tools via MCP, HTTP/OpenAPI and CLI · atomic edits, storyboard & review</li>
         <li><b>Edit once</b> 16:9, 9:16, 1:1, 4:5 and WhatsApp from one timeline · up to 20 minutes</li>
       </ul>
     </div>
@@ -95,6 +96,7 @@
           <video id="stage-layer" class="stage-layer" muted playsinline preload="auto" hidden></video>
           <canvas id="stage-key" class="stage-layer" hidden></canvas>
           <div id="stage-regions" class="stage-regions" aria-hidden="true"></div>
+          <div id="stage-tracks" class="stage-tracks" aria-hidden="true"></div>
           <div id="overlay-title" class="overlay-title" hidden></div>
           <div id="overlay-caption" class="overlay-caption" hidden></div>
           <div id="overlay-end" class="overlay-end" hidden></div>
@@ -142,9 +144,10 @@
         <div id="shot-empty" class="empty-state"><p>Select a shot on the timeline.</p><p class="help">Tip: <kbd>S</kbd> cuts at the playhead, <kbd>Q</kbd>/<kbd>W</kbd> trim the start/end to the playhead, <kbd>Delete</kbd> removes and closes the gap.</p>
           <div class="analysis-cta" id="analysis-cta"><p><b>No edit yet?</b> Let the engine measure scenes, motion and sound and propose a first cut.</p><button id="analyze" class="primary wide">Make an edit proposal</button><button id="replan" class="ghost wide">Propose again with the current style</button></div>
         </div>
-        <form id="shot-form" class="form" hidden onsubmit="return false">
+        <form id="shot-form" class="form" hidden>
           <div class="shot-head"><strong id="shot-title">Shot</strong><span id="shot-meta" class="muted small"></span></div>
           <label>Label <small>visible to you and your agent</small><input id="shot-label" maxlength="60" placeholder="e.g. hook, landing, reveal"></label>
+          <label class="toggle" title="P"><input id="shot-locked" type="checkbox"> Protect this shot <small>no tool or agent may cut, move or remove it</small></label>
           <label>Source<select id="shot-source"></select></label>
           <div class="two">
             <label>In · source s<span class="nudge"><button type="button" data-nudge="start:-0.1">−</button><input id="shot-start" type="number" step="0.01" min="0"><button type="button" data-nudge="start:0.1">+</button></span></label>
@@ -194,8 +197,11 @@
           </fieldset>
           <fieldset class="framing"><legend>Hide part of the picture <small>blur · pixelate · box</small></legend>
             <div id="region-list" class="overlay-list"></div>
+            <div id="track-list" class="overlay-list"></div>
+            <p id="track-busy" class="help" role="status" hidden>Following the subject…</p>
             <div class="row-actions"><button type="button" id="region-add" class="ghost" title="Add an area at the playhead; then set where it is and for how long">Hide an area at playhead</button></div>
             <p class="help">For a face, a licence plate or a name. Drag the outline in the monitor to move it and its corner to resize it; the render blurs it.</p>
+            <p class="help">Something that moves: put the outline on it once and click “Follow it”. The area then moves along through the whole shot, also after you cut or re-time it.</p>
           </fieldset>
         </div>
       </div>
@@ -405,6 +411,11 @@
       <div class="tab-body" data-panel="history" hidden>
         <ol id="history" class="history"></ol>
         <div id="history-diff" class="diff" hidden></div>
+        <div id="import-report"></div>
+        <h3>Copies</h3>
+        <p class="help">Try something in a copy and merge it back later; what changed on only one side combines by itself.</p>
+        <div id="copies" class="queue-list"></div>
+        <div class="row-actions"><button id="copy-make" class="secondary" type="button">Work in a copy</button></div>
       </div>
     </aside>
 
@@ -444,7 +455,7 @@
 </div>
 
 <footer class="statusbar" role="status" aria-live="polite">
-  <span id="status-message">Ready</span><progress id="progress" max="100" value="0" hidden></progress><span id="progress-text"></span>
+  <span id="status-message">Ready</span><progress id="progress" max="100" value="0" hidden></progress><span id="progress-text"></span><button id="job-stop" class="status-button" type="button" title="Stop this job. Finished files are kept." hidden>■ Stop</button><button id="job-resume" class="status-button" type="button" title="Continue where it stopped: only what is not finished is made" hidden>▶ Resume</button>
   <span class="spacer"></span><span id="warnings" class="muted"></span><span id="storage" class="muted"></span>
 </footer>
 
@@ -455,10 +466,22 @@
   <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Choose video files"><span class="drop-icon">↥</span><strong>Drop your footage here</strong><span>or click to choose · MP4, MOV, MKV, WebM, PNG/JPG · max. 24</span></div>
   <input id="file-picker" type="file" accept="video/*,.mkv,.png,.jpg,.jpeg,.webp" multiple hidden><div id="selected-files" class="selected-files"></div>
   <details><summary>Link a local path, without a working copy</summary><label>One path per line<textarea id="new-paths" rows="3" placeholder="D:\Captures\flight.mp4"></textarea></label></details>
+  <p class="help">Already cut in another editor? <button type="button" id="create-timeline" class="ghost">Open a timeline (OTIO, FCPXML, XML, EDL)</button></p>
   <label class="toggle"><input id="auto-analyze" type="checkbox" checked> Analyse right away and propose a first cut</label>
   <label>Or let Director mode finish it for<select id="create-platform"><option value="">— I'll edit myself —</option></select></label>
   <p id="create-message" role="status" class="help"></p>
   <button id="create-submit" class="primary wide" type="submit">Open project <span>→</span></button>
+</form></dialog>
+
+<dialog id="timeline-dialog"><form id="timeline-form" method="dialog">
+  <div class="dialog-heading"><div><p class="eyebrow">FROM ANOTHER EDITOR</p><h2>Open a timeline</h2></div><button type="button" class="tool" data-close aria-label="Close">×</button></div>
+  <label>Timeline file <small>.otio · .fcpxml · .xml (Premiere, Resolve) · .edl</small><input id="timeline-file" type="file" accept=".otio,.fcpxml,.xml,.edl" required></label>
+  <label>Folder with the media <small>only when the files moved, or for an EDL</small><input id="timeline-folder" placeholder="D:\Footage\Project"></label>
+  <label>Frame rate <small>EDL only</small><input id="timeline-fps" type="number" min="1" max="240" step="0.001" placeholder="25"></label>
+  <label class="toggle"><input id="timeline-missing" type="checkbox"> Leave out shots whose file is missing</label>
+  <p class="help">Cuts, speeds, dissolves, layers, titles, markers and music come along. Colour and effects of the other editor stay there. Your media is linked, not copied.</p>
+  <p id="timeline-message" role="status" class="help"></p>
+  <button id="timeline-submit" class="primary wide" type="submit">Open timeline <span>→</span></button>
 </form></dialog>
 
 <dialog id="auto-dialog"><form id="auto-form" method="dialog">
@@ -477,7 +500,7 @@
 <dialog id="shortcuts-dialog"><div class="dialog-heading"><div><p class="eyebrow">SHORTCUTS</p><h2>Edit with your keyboard</h2></div><button type="button" class="tool" data-close aria-label="Close">×</button></div>
   <div class="shortcut-grid">
     <div><h4>Playback</h4><dl><dt>Space</dt><dd>Play / pause</dd><dt>J K L</dt><dd>Back · stop · forward (L again = faster)</dd><dt>← →</dt><dd>1 frame</dd><dt>Shift + ← →</dt><dd>1 second</dd><dt>↑ ↓</dt><dd>Previous / next cut</dd><dt>Home End</dt><dd>Start / end</dd></dl></div>
-    <div><h4>Editing</h4><dl><dt>S</dt><dd>Cut at playhead</dd><dt>Q / W</dt><dd>Trim start / end to playhead</dd><dt>Delete</dt><dd>Ripple delete (shot or I/O range)</dd><dt>Alt + ← →</dt><dd>Shot earlier / later</dd><dt>V / B</dt><dd>Select / blade</dd><dt>Alt + drag</dt><dd>Slip: other footage, same length</dd></dl></div>
+    <div><h4>Editing</h4><dl><dt>S</dt><dd>Cut at playhead</dd><dt>Q / W</dt><dd>Trim start / end to playhead</dd><dt>Delete</dt><dd>Ripple delete (shot or I/O range)</dd><dt>Alt + ← →</dt><dd>Shot earlier / later</dd><dt>P</dt><dd>Protect / release the shot</dd><dt>V / B</dt><dd>Select / blade</dd><dt>Alt + drag</dt><dd>Slip: other footage, same length</dd></dl></div>
     <div><h4>Marking</h4><dl><dt>I / O</dt><dd>In / out (source or timeline range)</dd><dt>X</dt><dd>Clear I/O</dd><dt>, / .</dt><dd>Insert source at playhead / at end</dd><dt>M</dt><dd>Marker</dd><dt>N</dt><dd>Snap on/off</dd></dl></div>
     <div><h4>General</h4><dl><dt>Ctrl + Z / Shift + Z</dt><dd>Undo / redo</dd><dt>Ctrl + S</dt><dd>Save</dd><dt>Ctrl + Enter</dt><dd>Render preview</dd><dt>+ / − / Shift+Z</dt><dd>Zoom / fit</dd><dt>?</dt><dd>This overview</dd></dl></div>
   </div>

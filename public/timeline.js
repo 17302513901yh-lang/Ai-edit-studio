@@ -100,6 +100,7 @@ export class Timeline {
         n.append(thumbs);
       }
       const name = `${r.index + 1}${r.label ? ` · ${r.label}` : ''}`;
+      if (r.locked) { n.classList.add('locked'); n.append(el('span', 'lock', '🔒')); }
       n.append(el('span', 'label', w > 40 ? `${name} · ${r.duration.toFixed(1)}s` : String(r.index + 1)));
       const graded = ['brightness', 'contrast', 'saturation', 'temperature', 'sharpen', 'denoise'].some(k => r[k] !== undefined && r[k] !== false && r[k] !== (k === 'contrast' || k === 'saturation' ? 1 : 0));
       if ((r.speed ?? 1) !== 1 || (r.framing === 'fill') || r.mirror || graded) n.append(el('span', 'badge', [(r.speed ?? 1) !== 1 ? `${r.speed}×` : '', r.framing === 'fill' ? '⛶' : '', r.mirror ? '⇋' : '', graded ? '◐' : ''].filter(Boolean).join(' ')));
@@ -113,7 +114,7 @@ export class Timeline {
         }
         bar.style.background = `linear-gradient(90deg, ${stops.join(',')})`; n.append(bar);
       }
-      n.title = `${t('Shot')} ${r.index + 1}${r.label ? ` (${r.label})` : ''} · ${source?.name ?? ''} ${formatTime(r.start, 2)}–${formatTime(r.end, 2)} · ${r.duration.toFixed(2)} s\n${t('Drag to move · edges to trim · Alt+drag = slip')}`;
+      n.title = `${t('Shot')} ${r.index + 1}${r.label ? ` (${r.label})` : ''} · ${source?.name ?? ''} ${formatTime(r.start, 2)}–${formatTime(r.end, 2)} · ${r.duration.toFixed(2)} s${r.locked ? ` · ${t('protected')}` : ''}\n${t('Drag to move · edges to trim · Alt+drag = slip')}`;
       const l = el('div', 'handle l'), rr = el('div', 'handle r'); l.dataset.handle = 'start'; rr.dataset.handle = 'end';
       n.append(l, rr);
       return n;
