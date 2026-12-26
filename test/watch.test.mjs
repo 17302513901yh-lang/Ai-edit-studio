@@ -298,8 +298,11 @@ test('picture: captions are drawn as the render draws them (drawtext and libass)
   assert.deepEqual(codes(karaoke), ['CAPTIONS_LOW_CONTRAST', 'TEXT_OVER_CAPTIONS']);
   assert.notDeepEqual(karaoke.measured.captionBox, plain.measured.captionBox);
   const pop = await look({ captionAnimation: 'pop', captionPosition: 'middle' });
-  // every caption is measured: the shorter second one has the wider first words, under the TikTok buttons
-  assert.deepEqual(codes(pop), ['CAPTIONS_IN_UI_ZONE', 'CAPTIONS_LOW_CONTRAST']); assert.equal(pop.issues[1].fix, undefined);
+  const pale = pop.issues.find(x => x.code === 'CAPTIONS_LOW_CONTRAST'); assert.ok(pale); assert.equal(pale.fix, undefined);
+  // every caption is measured, not only the one with the most letters: a shorter one can be wider (in any font)
+  const narrow = { start: 0.2, end: 1.8, text: 'ill ill ill ill ill ill' }, wide = { start: 2, end: 3.8, text: 'WWWWWWWWWWWWWWWWWW' };
+  const zoneCodes = r => codes(r).filter(c => ['CAPTIONS_IN_UI_ZONE', 'CAPTIONS_OUT_OF_FRAME'].includes(c));
+  assert.deepEqual(zoneCodes(await look({ cues: [narrow] })), []); assert.ok(zoneCodes(await look({ cues: [narrow, wide] })).length >= 1);
   // nothing is left behind in the measuring folder
   assert.deepEqual(await fs.readdir(dir), []);
 });
