@@ -299,10 +299,16 @@ test('picture: captions are drawn as the render draws them (drawtext and libass)
   assert.notDeepEqual(karaoke.measured.captionBox, plain.measured.captionBox);
   const pop = await look({ captionAnimation: 'pop', captionPosition: 'middle' });
   const pale = pop.issues.find(x => x.code === 'CAPTIONS_LOW_CONTRAST'); assert.ok(pale); assert.equal(pale.fix, undefined);
-  // every caption is measured, not only the one with the most letters: a shorter one can be wider (in any font)
-  const narrow = { start: 0.2, end: 1.8, text: 'ill ill ill ill ill ill' }, wide = { start: 2, end: 3.8, text: 'WWWWWWWWWWWWWWWWWW' };
-  const zoneCodes = r => codes(r).filter(c => ['CAPTIONS_IN_UI_ZONE', 'CAPTIONS_OUT_OF_FRAME'].includes(c));
-  assert.deepEqual(zoneCodes(await look({ cues: [narrow] })), []); assert.ok(zoneCodes(await look({ cues: [narrow, wide] })).length >= 1);
+  // every caption is measured, not only the one with the most letters: a shorter one can be wider. How wide depends on
+  // the font of the computer, so what must be found is asked from the same drawing.
+  const draw = { w: 270, h: 480, renderW: 360, renderH: 640, vertical: true, fontName: 'DejaVu Sans', dir }, zone = watch.safeZone('tiktok', 360, 640);
+  for (const text of ['WWWWWWWW', 'WWWWWWWWWWWW', 'WWWWWWWWWWWWWWWW', 'WWWW WWWW WWWW']) {
+    const wide = await watch.inkOf({ kind: 'caption', text, style: 'bold', position: 'low', animation: 'none' }, draw), seen = codes(await look({ cues: [{ start: 0.2, end: 1.8, text: 'ill ill ill ill ill ill' }, { start: 2, end: 3.8, text }] }));
+    assert.equal(seen.includes('CAPTIONS_IN_UI_ZONE'), watch.zoneHits(wide.box, zone).length > 0, text); assert.equal(seen.includes('CAPTIONS_OUT_OF_FRAME'), wide.clipped.length > 0, text);
+  }
+  const many = n => Array.from({ length: n }, (_, k) => ({ start: k * 0.35, end: k * 0.35 + 0.35, text: `C${k}` }));
+  assert.deepEqual((await look({ duration: 40, cues: many(40), captionStyle: 'box' })).measured.captions, { total: 40, measured: 40 });
+  assert.deepEqual((await look({ duration: 40, cues: many(80), captionStyle: 'box' })).measured.captions, { total: 80, measured: 60 }, 'above 60: an even sample, and it says so');
   // nothing is left behind in the measuring folder
   assert.deepEqual(await fs.readdir(dir), []);
 });
