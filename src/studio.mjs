@@ -6,7 +6,7 @@ import { createReadStream } from 'node:fs';
 import fsSync from 'node:fs';
 import { DATA_ROOT, StudioError, ensureDataRoot, safeResolveWithin, writeJsonAtomic, readJson, MEDIA_EXTENSIONS, STILL_EXTENSIONS, STILL_SECONDS, isStillFile } from './paths.mjs';
 import { analyzeFiles } from './analyze.mjs';
-import { probeMedia, probeAudio, probeStill, findFfmpegTools } from './ffmpeg.mjs';
+import { probeMedia, probeAudio, probeStill, findFfmpegTools, pictureSeek } from './ffmpeg.mjs';
 import { renderTrailer, renderStems, ensureSfxLibrary, filterPath, PREVIEW_SIZES, audioWindows } from './render.mjs';
 import { quietRanges, BUILTIN_LUTS, cubeText, validateCube, autoTarget, colorCorrection, averageStats, musicFitPlan, SFX, autoSfx, normalizeSfx, audioRepairAdvice, normalizeAudioRepair, levelMatch, emphasisTimes, autoBrollPlan } from './polish.mjs';
 import { runProcess, runInJob, jobSignal } from './process.mjs';
@@ -517,7 +517,7 @@ export async function previewFrame(id, request = {}) {
     await ensureDataRoot(64 * 1024 ** 2);
     const temporary = path.join(base, `${randomUUID()}.partial.jpg`);
     try {
-      await runProcess(findFfmpegTools().ffmpeg, ['-hide_banner', '-nostdin', '-n', ...(source.still ? [] : ['-ss', String(time)]), '-protocol_whitelist', 'file,pipe', '-threads', '2', '-i', source.file,
+      await runProcess(findFfmpegTools().ffmpeg, ['-hide_banner', '-nostdin', '-n', ...(source.still ? [] : ['-ss', pictureSeek(time)]), '-protocol_whitelist', 'file,pipe', '-threads', '2', '-i', source.file,
         '-frames:v', '1', '-vf', large ? 'scale=1920:1920:force_original_aspect_ratio=decrease' : 'scale=960:960:force_original_aspect_ratio=decrease', '-q:v', large ? '2' : '4', temporary], { timeoutMs: 60000 });
       try { await fs.link(temporary, output); } catch (e) { if (e.code !== 'EEXIST') throw e; }
     } finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
@@ -913,7 +913,7 @@ export async function storyboard(id, request = {}) {
     const args = ['-hide_banner', '-nostdin', '-v', 'error', '-n'];
     const parts = [];
     tiles.forEach((tile, i) => {
-      args.push(...(isStillFile(tile.file) ? [] : ['-ss', Math.max(0, tile.time).toFixed(3)]), '-protocol_whitelist', 'file,pipe', '-threads', '1', '-i', tile.file);
+      args.push(...(isStillFile(tile.file) ? [] : ['-ss', pictureSeek(tile.time)]), '-protocol_whitelist', 'file,pipe', '-threads', '1', '-i', tile.file);
       const label = info.capabilities?.drawtext ? `,drawtext=text='${tile.label.replace(/[^0-9a-z .s]/gi, '')}':fontcolor=white:fontsize=${Math.round(h / 8)}:box=1:boxcolor=black@0.6:boxborderw=6:x=8:y=8` : '';
       parts.push(`[${i}:v:0]trim=end_frame=1,scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=0x101315,setsar=1,format=yuv420p${label}[t${i}]`);
     });
@@ -1526,7 +1526,7 @@ export async function freezeFrame(id, request = {}) {
   if (source.still) throw new StudioError('INVALID_ARGUMENTS', 'This shot is already a still image.');
   await validateSourceState(project);
   const file = path.join(folder(id), `freeze-${Date.now().toString(36)}.png`);
-  await runProcess(findFfmpegTools().ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-n', '-ss', hit.sourceTime.toFixed(3), '-protocol_whitelist', 'file,pipe', '-i', source.file, '-frames:v', '1', file], { timeoutMs: 60000 });
+  await runProcess(findFfmpegTools().ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-n', '-ss', pictureSeek(hit.sourceTime), '-protocol_whitelist', 'file,pipe', '-i', source.file, '-frames:v', '1', file], { timeoutMs: 60000 });
   const info = await probeStill(file, findFfmpegTools(), STILL_SECONDS);
   const stat = await fs.stat(file);
   project.sources.push({ ...info, file, size: stat.size, mtimeMs: stat.mtimeMs, name: `Freeze ${formatClock(at)}`, hasAudio: false, still: true, motion: [], audio: [], scenes: [], black: [] });
@@ -2023,7 +2023,7 @@ export async function lutProject(id, request = {}) {
   const out = path.join(dir, `lut-${createHash('sha1').update(`${lut.file}|${hit.sourceIndex}|${hit.sourceTime}|${strength}`).digest('hex').slice(0, 12)}.jpg`);
   if (!fsSync.existsSync(out)) {
     const graph = `[0:v]scale=640:-2,format=yuv420p,split=3[a][b][o];[b]lut3d=file='${filterPath(lut.file)}'[c];[c][a]blend=all_mode=normal:all_opacity=${strength.toFixed(3)}[d];[o][d]hstack[out]`;
-    await runProcess(findFfmpegTools().ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-y', ...(src.still ? [] : ['-ss', hit.sourceTime.toFixed(3)]), '-i', src.file, '-frames:v', '1', '-filter_complex', graph, '-map', '[out]', '-q:v', '3', out], { timeoutMs: 60_000 });
+    await runProcess(findFfmpegTools().ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-y', ...(src.still ? [] : ['-ss', pictureSeek(hit.sourceTime)]), '-i', src.file, '-frames:v', '1', '-filter_complex', graph, '-map', '[out]', '-q:v', '3', out], { timeoutMs: 60_000 });
   }
   const data = await fs.readFile(out);
   return { frame: { file: out, mimeType: 'image/jpeg', imageBase64: data.toString('base64'), left: 'original', right: `${lut.name} at ${Math.round(strength * 100)}%`, sourceIndex: hit.sourceIndex, sourceTime: hit.sourceTime },
@@ -2089,7 +2089,7 @@ export async function colorMatchProject(id, request = {}) {
 function stabFileFor(project, clip) {
   const src = project.sources[clip.sourceIndex];
   const st = fsSync.statSync(src.file, { throwIfNoEntry: false });
-  const key = createHash('sha1').update(`${src.file}|${st?.size}|${st?.mtimeMs}|${clip.start.toFixed(3)}|${clip.end.toFixed(3)}`).digest('hex').slice(0, 16);
+  const key = createHash('sha1').update(`${src.file}|${st?.size}|${st?.mtimeMs}|${clip.start.toFixed(3)}|${clip.end.toFixed(3)}|2`).digest('hex').slice(0, 16);
   return path.join(folder(project.id), 'stab', `${key}.trf`);
 }
 async function measureShake(project, clip, caps) {
@@ -2100,7 +2100,7 @@ async function measureShake(project, clip, caps) {
   const name = `${path.basename(file)}.${randomUUID().slice(0, 8)}.partial`;
   try {
     // Relative result name with cwd = stab folder: no path in the filter string.
-    await runProcess(findFfmpegTools().ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-ss', clip.start.toFixed(3), '-t', (clip.end - clip.start).toFixed(3), '-protocol_whitelist', 'file,pipe', '-i', project.sources[clip.sourceIndex].file,
+    await runProcess(findFfmpegTools().ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-y', '-ss', pictureSeek(clip.start), '-t', (clip.end - clip.start).toFixed(3), '-protocol_whitelist', 'file,pipe', '-i', project.sources[clip.sourceIndex].file,
       '-vf', `vidstabdetect=shakiness=6:accuracy=12:stepsize=6:result=${name}`, '-an', '-f', 'null', '-'], { cwd: dir, timeoutMs: 60 * 60_000 });
     await fs.rename(path.join(dir, name), file);
   } catch (e) { await fs.rm(path.join(dir, name), { force: true }).catch(() => {}); throw new StudioError('STABILIZE_FAILED', `Shake analysis failed: ${e.message}`, { cause: e }); }
@@ -2744,7 +2744,7 @@ async function trackSheet(file, track, times) {
   const cell = 480, inputs = [], chains = [];
   times.forEach((t, i) => {
     const [, x, y, w, h] = interpolateKeys(track.keys, t), p = track.pad ?? 0;
-    inputs.push('-ss', t.toFixed(3), '-t', '0.5', '-protocol_whitelist', 'file,pipe', '-i', file);
+    inputs.push('-ss', pictureSeek(t), '-t', '0.5', '-protocol_whitelist', 'file,pipe', '-i', file);
     const d = v => v.toFixed(4);
     chains.push(`[${i}:v:0]trim=end_frame=1,drawbox=x=iw*${d(x - w * p / 2)}:y=ih*${d(y - h * p / 2)}:w=iw*${d(w * (1 + p))}:h=ih*${d(h * (1 + p))}:color=yellow:t=6,scale=${cell}:270:force_original_aspect_ratio=decrease,pad=${cell}:270:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuvj420p,setpts=N/TB[s${i}]`);
   });

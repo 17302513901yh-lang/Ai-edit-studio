@@ -3,7 +3,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { DATA_ROOT, StudioError, ensureDataRoot, safeResolveWithin, writeJsonAtomic } from './paths.mjs';
-import { findFfmpegTools, inspectFfmpeg, verifyVideo, probeMedia, filterComplexFile, ffmpegInstallHint } from './ffmpeg.mjs';
+import { findFfmpegTools, inspectFfmpeg, verifyVideo, probeMedia, filterComplexFile, ffmpegInstallHint, pictureSeek } from './ffmpeg.mjs';
 import { runProcess } from './process.mjs';
 import { normalizeFinish, normalizeTransform, normalizeTransition, colorFilter, gradeFilter } from './finishing.mjs';
 import { audioRepairChain, SFX } from './polish.mjs';
@@ -497,7 +497,7 @@ function pushClipInputs(args, clips, outputFps) {
     const still = /\.(png|jpe?g|webp)$/i.test(clip.source);
     videoInputs.push(count());
     if (still) args.push('-protocol_whitelist', 'file,pipe', ...offset, '-loop', '1', '-framerate', String(outputFps), '-t', Number(clip.end - clip.start).toFixed(3), '-i', clip.source);
-    else args.push('-protocol_whitelist', 'file,pipe', '-threads', '2', ...offset, '-ss', Number(clip.start).toFixed(3), '-t', Number(clip.end - clip.start).toFixed(3), '-i', clip.source);
+    else args.push('-protocol_whitelist', 'file,pipe', '-threads', '2', ...offset, '-ss', pictureSeek(clip.start), '-t', Number(clip.end - clip.start).toFixed(3), '-i', clip.source);
     if (clip.hasAudio && !still) {
       audioInputs.push(count());
       const w = windows[i];
@@ -760,7 +760,7 @@ export async function renderTrailer(plan, {
         const d = Math.min(o.end - o.start, total - o.at);
         segOverlayInputs.push(count());
         if (/\.(png|jpe?g|webp)$/i.test(o.file)) segArgs.push('-protocol_whitelist', 'file,pipe', '-loop', '1', '-framerate', String(outputFps), '-t', d.toFixed(3), '-i', o.file);
-        else segArgs.push('-protocol_whitelist', 'file,pipe', '-threads', '2', '-ss', o.start.toFixed(3), '-t', d.toFixed(3), '-i', o.file);
+        else segArgs.push('-protocol_whitelist', 'file,pipe', '-threads', '2', '-ss', pictureSeek(o.start), '-t', d.toFixed(3), '-i', o.file);
         segOverlays.push({ ...o, at: o.at - t0 });
       }
       const rebase = c => ({ ...c, start: Math.max(0, c.start - t0), end: c.end - t0, ...(c.words ? { words: c.words.map(w => ({ ...w, start: Math.max(0, w.start - t0), end: w.end - t0 })) } : {}) });
@@ -847,7 +847,7 @@ export async function renderTrailer(plan, {
     if (segments) overlayInputs.push(null); // picture already in the segments; only the layer's sound is mixed here
     else overlayInputs.push(inputCount());
     if (segments) { /* no video input */ } else if (still) args.push('-protocol_whitelist', 'file,pipe', '-loop', '1', '-framerate', String(outputFps), '-t', d.toFixed(3), '-i', o.file);
-    else args.push('-protocol_whitelist', 'file,pipe', '-threads', '2', '-ss', o.start.toFixed(3), '-t', d.toFixed(3), '-i', o.file);
+    else args.push('-protocol_whitelist', 'file,pipe', '-threads', '2', '-ss', pictureSeek(o.start), '-t', d.toFixed(3), '-i', o.file);
     if (o.gain > 0 && o.hasAudio && !still) { overlayAudioInputs.push(inputCount()); args.push('-protocol_whitelist', 'file,pipe', '-vn', '-ss', o.start.toFixed(3), '-t', d.toFixed(3), '-i', o.file); }
     else overlayAudioInputs.push(null);
   }

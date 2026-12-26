@@ -67,7 +67,7 @@ const options = object({
 const clip = object({ id: { type: 'string', pattern: '^[a-z0-9]{1,24}$' }, label: string(60), sourceIndex: SRC, start: number(0, S), end: number(0, S), speed: number(0.5, 2), gain: number(0, 2),
   framing: choice(['fit', 'fill']), zoom: number(1, 2), zoomEnd: number(1, 2), focusX: number(0, 1), focusY: number(0, 1), focusXEnd: number(0, 1), focusYEnd: number(0, 1), mirror: bool, audioShift: number(-2, 2),
   transition: choice(['cut', 'fade', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'circleopen', 'smoothleft', 'pixelize', 'radial']), transitionSeconds: number(0.1, 3),
-  brightness: number(-0.3, 0.3), contrast: number(0.5, 1.5), saturation: number(0, 2), temperature: number(-1, 1), sharpen: number(0, 1), denoise: bool, stabilize: number(0, 1), locked: bool, follow: string(24), follow: string(24) }, ['sourceIndex', 'start', 'end']);
+  brightness: number(-0.3, 0.3), contrast: number(0.5, 1.5), saturation: number(0, 2), temperature: number(-1, 1), sharpen: number(0, 1), denoise: bool, stabilize: number(0, 1), locked: bool, follow: string(24) }, ['sourceIndex', 'start', 'end']);
 const clipRef = { anyOf: [{ type: 'integer', minimum: 0, maximum: LIMITS.clips - 1 }, { type: 'string', pattern: '^([a-z0-9]{1,24}|all)$' }], description: 'Clip id (preferred, stable) or 0-based index; "all" only for set.' };
 export const OPERATIONS = ['split', 'delete', 'delete_range', 'remove_ranges', 'speed_ranges', 'move_block', 'punch_in', 'speed_ramp', 'add_overlay', 'update_overlay', 'remove_overlay', 'move', 'swap', 'trim', 'trim_to', 'slip', 'insert', 'set', 'replace', 'beat_sync', 'set_options', 'add_marker', 'remove_marker', 'add_text', 'update_text', 'remove_text'];
 const operation = object({

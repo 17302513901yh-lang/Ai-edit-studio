@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { StudioError, writeJsonAtomic } from './paths.mjs';
-import { findFfmpegTools, inspectFfmpeg } from './ffmpeg.mjs';
+import { findFfmpegTools, inspectFfmpeg, pictureSeek } from './ffmpeg.mjs';
 import { runProcess, endWithJob } from './process.mjs';
 import { filterColors } from './render.mjs';
 import { layout, totalDuration, sectionSpans, interpolateKeys } from '../public/edit-ops.js';
@@ -158,7 +158,7 @@ export function metadataDrafts({ title, brief, cta, chapterList = [], tags = [],
 
 function grabGray(file, time, tools, still) {
   return new Promise(resolve => {
-    const child = endWithJob(spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', ...(still ? [] : ['-ss', time.toFixed(3)]), '-protocol_whitelist', 'file,pipe', '-i', file,
+    const child = endWithJob(spawn(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', ...(still ? [] : ['-ss', pictureSeek(time)]), '-protocol_whitelist', 'file,pipe', '-i', file,
       '-frames:v', '1', '-vf', 'scale=160:90,format=gray', '-f', 'rawvideo', 'pipe:1'], { windowsHide: true }));
     const chunks = [];
     child.stdout.on('data', c => chunks.push(c)); child.on('error', () => resolve(null)); child.on('close', () => {
@@ -219,7 +219,7 @@ async function renderStill({ source, time, out, width, height, focusX = 0.5, foc
     vf += `,drawbox=x=${Math.round(width * 0.05)}:y=${top}:w=${Math.round(width * 0.012)}:h=${Math.round(size * (1.17 * lines + 0.05))}:color=${c.accent}@1:t=fill`;
     vf += `,drawtext=${font}textfile='${filterPath(titleFile)}':expansion=none:fontcolor=${c.text}:fontsize=${size}:borderw=${Math.max(3, Math.round(size / 10))}:bordercolor=black@0.85:line_spacing=${Math.round(size / 6)}:x=w*0.08:y=${top}`;
   }
-  await runProcess(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-n', ...(source.still ? [] : ['-ss', time.toFixed(3)]), '-protocol_whitelist', 'file,pipe', '-i', source.file,
+  await runProcess(tools.ffmpeg, ['-hide_banner', '-nostdin', '-v', 'error', '-n', ...(source.still ? [] : ['-ss', pictureSeek(time)]), '-protocol_whitelist', 'file,pipe', '-i', source.file,
     '-frames:v', '1', '-vf', vf, '-q:v', '2', out], { timeoutMs: 60_000 });
 }
 /**
