@@ -1,7 +1,7 @@
 // Program/source playback for the browser monitor. Plays ORIGINAL sources clip by
 // clip with two alternating <video> elements so cuts land close to the frame.
 // Look, captions and titles are CSS approximations; the FFmpeg render is leading.
-import { layout } from './edit-ops.js';
+import { layout, insetBox } from './edit-ops.js';
 import { keyPixels } from './chroma.js';
 import { mapCaptions } from './captions.js';
 import { t } from './i18n.js';
@@ -32,7 +32,7 @@ export class Player {
     this.bg = stage.querySelector('#stage-bg');
     this.img = stage.querySelector('#stage-img');
     this.still = null; // { row, startedAt, base } while a still image is on screen
-    videos.forEach(v => v.addEventListener('seeked', () => this.drawBg()));
+    videos.forEach(v => v.addEventListener('seeked', () => { this.drawBg(); this.insets(); }));
     videos.forEach(v => { v.muted = false; v.addEventListener('error', () => this.onState?.({ error: t('The browser cannot play this source format. A rendered preview (MP4) does work.') })); });
   }
   get video() { return this.videos[this.active]; }
@@ -309,7 +309,7 @@ export class Player {
     const w = v.videoWidth * scale, h = v.videoHeight * scale;
     try { ctx.drawImage(v, (c.width - w) / 2, (c.height - h) / 2, w, h); } catch { /* frame not ready */ }
   }
-  resizeBg() { if (this.bg) { this.bg.width = 0; this.drawBg(); } }
+  resizeBg() { if (this.bg) { this.bg.width = 0; this.drawBg(); } this.insets(); }
 
   /** B-roll / picture-in-picture preview: one muted video element that follows the timeline. */
   layer(t) {
@@ -374,8 +374,24 @@ export class Player {
     }));
   }
 
+  /** Insets of an upright frame (face cam, map, score): the same part of the picture the render shows on top of the crop. */
+  insets() {
+    const root = this.insetEl ??= this.stage.querySelector('#stage-insets'); if (!root) return;
+    const row = this.mode === 'program' ? this.rows[this.current] : null, W = root.clientWidth, H = root.clientHeight, v = this.video;
+    const list = row && H > W * 1.1 && v.videoWidth ? (this.options.insets ?? []).filter(g => g.sourceIndex === undefined || g.sourceIndex === row.sourceIndex) : [];
+    while (root.childElementCount > list.length) root.lastChild.remove();
+    while (root.childElementCount < list.length) root.append(document.createElement('canvas'));
+    list.forEach((g, k) => {
+      const c = root.children[k], b = insetBox(g, v.videoWidth / v.videoHeight, W, H), w = Math.max(2, Math.round(b.w * W)), h = Math.max(2, Math.round(b.h * H));
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      Object.assign(c.style, { left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`, transform: row.mirror ? 'scaleX(-1)' : '', filter: v.style.filter });
+      // The canvas is flipped as a whole for a mirrored shot, so the part is read from the footage as it was filmed.
+      try { c.getContext('2d').drawImage(v, g.x * v.videoWidth, g.y * v.videoHeight, g.w * v.videoWidth, g.h * v.videoHeight, 0, 0, w, h); } catch { /* frame not ready */ }
+    });
+  }
+
   overlay(t) {
-    this.layer(t); this.regions(t);
+    this.layer(t); this.regions(t); this.insets();
     const { title, caption, end, texts } = this.overlays, o = this.options;
     if (texts) {
       const program = this.mode === 'program' && this.liveLook && this.rows.length;

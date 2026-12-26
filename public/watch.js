@@ -83,6 +83,7 @@ export function renderWatch() {
     const r = W.report;
     nodes.push(verdict(r, t('This render')));
     if (r.watched) nodes.push(el('p', 'help', t('Measured: {f} frames, {x} of {xt} texts, {c} of {ct} captions, {s} s of sound.', { f: r.watched.frames, x: r.watched.texts.measured, xt: r.watched.texts.total, c: r.watched.captions.measured, ct: r.watched.captions.total, s: r.watched.audioSeconds })));
+    if (r.watched?.coverage && r.watched.coverage.percent < 100) nodes.push(el('p', 'help warn', t('{p} % of what is on screen was measured: {n} of {m} texts, titles and captions.', { p: r.watched.coverage.percent, n: r.watched.coverage.measured, m: r.watched.coverage.onScreen })));
     const list = el('ol', 'issues'); list.id = 'watch-issues';
     const shown = r.issues.filter(i => !i.intended);
     list.replaceChildren(...(shown.length ? shown.map(issueItem) : [el('li', 'issue-item ok', t('✓ Nothing found in this render.'))]));

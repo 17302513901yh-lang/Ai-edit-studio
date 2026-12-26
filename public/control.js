@@ -1,7 +1,7 @@
 // Director 0.15: stop and resume a job, protect shots, follow a subject, open a timeline of another editor, and
 // merge a copy back. Every action is the same engine call an agent makes.
 import { t } from './i18n.js';
-import { formatTime, trackedAt } from './edit-ops.js';
+import { formatTime, trackedAt, clipAt, framingMap, INSET_POSITIONS } from './edit-ops.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
@@ -84,6 +84,52 @@ export function renderTrackBoxes(time) {
   root.replaceChildren(...boxes.map(b => { const i = el('i', b.track.mode); Object.assign(i.style, { left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%` }); if (b.track.mode === 'box') i.style.background = b.track.color; return i; }));
 }
 
+// ------------------------------------------------------------------ insets: a part of the picture on top of the 9:16 crop
+const POSITIONS = { top: 'Top', bottom: 'Bottom', 'top-left': 'Top left', 'top-right': 'Top right', 'bottom-left': 'Bottom left', 'bottom-right': 'Bottom right' };
+/** The outline (a hidden area) becomes an inset: from the monitor's frame to the same place in the source picture. */
+export function insetFromRegion(index) {
+  const { state } = ctx, g = state.options.regions?.[index], hit = clipAt(state.clips, state.playhead); if (!g || !hit || ctx.busy()) return;
+  const insets = state.options.insets ?? []; if (insets.length >= 3) return ctx.toast(t('At most 3 parts on top.'));
+  const v = state.project.sources[hit.clip.sourceIndex]?.video, c = hit.clip, r3 = n => Math.round(n * 1000) / 1000, cut = n => Math.max(0, Math.min(1, n));
+  const m = framingMap(v?.width > 0 && v?.height > 0 ? v.width / v.height : 16 / 9, 16 / 9, c.framing === 'fill' ? { cover: true, zoom: c.zoom ?? 1, focusX: c.focusX ?? 0.5, focusY: c.focusY ?? 0.5 } : {});
+  let x0 = cut((g.x - m.bx) / m.kx), x1 = cut((g.x + g.w - m.bx) / m.kx); const y0 = cut((g.y - m.by) / m.ky), y1 = cut((g.y + g.h - m.by) / m.ky);
+  if (c.mirror) [x0, x1] = [1 - x1, 1 - x0];
+  if (x1 - x0 < 0.02 || y1 - y0 < 0.02) return ctx.toast(t('The outline is outside the picture.'));
+  ctx.edit([{ op: 'set_options', options: { insets: [...insets, { x: r3(x0), y: r3(y0), w: r3(x1 - x0), h: r3(y1 - y0), position: insets.length ? 'bottom' : 'top', size: 1 }], regions: (state.options.regions ?? []).filter((_, k) => k !== index) } }], t('On top in 9:16'));
+  ctx.toast(t('Choose 9:16 above the monitor to see it.'));
+}
+function renderInsets() {
+  const root = $('inset-list'); if (!root) return;
+  const rows = ctx.state.options.insets ?? [], set = (next, label) => ctx.edit([{ op: 'set_options', options: { insets: next } }], label);
+  root.replaceChildren(...rows.map((g, index) => {
+    const row = el('div', 'overlay-row inset-row'), acts = el('div', 'row-actions'), where = el('select'), size = el('input');
+    where.setAttribute('aria-label', t('Place')); for (const p of INSET_POSITIONS) { const o = el('option', '', t(POSITIONS[p])); o.value = p; where.append(o); } where.value = g.position; where.disabled = ctx.busy();
+    where.onchange = () => set(rows.map((r, k) => (k === index ? { ...r, position: where.value } : r)), t('On top in 9:16'));
+    Object.assign(size, { type: 'range', min: '15', max: '100', step: '5', value: String(Math.round(g.size * 100)), title: t('Width') }); size.setAttribute('aria-label', t('Width')); size.disabled = ctx.busy();
+    size.onchange = () => set(rows.map((r, k) => (k === index ? { ...r, size: Number(size.value) / 100 } : r)), t('On top in 9:16'));
+    acts.append(where, size, button('×', 'ghost danger', () => set(rows.filter((_, k) => k !== index), t('Removed')), t('Remove')));
+    row.append(el('div', 'muted small', `▣ ${t('On top in 9:16')} · ${Math.round(g.w * 100)} × ${Math.round(g.h * 100)} %`), acts); return row;
+  }));
+}
+
+// ------------------------------------------------------------------ why is this shot here
+async function why() {
+  const { state } = ctx, id = [...state.selection][0], out = $('shot-why-text'); if (!id) return ctx.toast(t('Select a shot first.'));
+  if (!(await ctx.save({ quiet: true }))) return;
+  try {
+    const { timeline } = await ctx.api(`${ctx.endpoint('timeline')}?explain=true`), w = timeline.clips.find(c => c.id === id)?.why; if (!w || !state.selection.has(id)) return;
+    const lines = [], m = w.measured ?? {};
+    if (w.rule) lines.push(`${t('Rule')}: ${w.rule}`);
+    if (m.strongerThanPercent !== undefined) lines.push(t('More motion and sound than {n} % of the equally long parts of this recording.', { n: m.strongerThanPercent }));
+    if (m.cut?.sceneChange !== undefined) lines.push(t('Starts on a scene change of the footage.'));
+    if (m.cut?.offBeatMs !== undefined) lines.push(Math.abs(m.cut.offBeatMs) <= 60 ? t('Cut on the beat.') : t('{n} ms from the nearest beat.', { n: Math.abs(m.cut.offBeatMs) }));
+    if (m.cut?.insideWord) lines.push(t('Starts inside the word "{w}".', { w: m.cut.insideWord })); if (m.cut?.endsInsideWord) lines.push(t('Ends inside the word "{w}".', { w: m.cut.endsInsideWord }));
+    if (w.by) lines.push(t('Since revision {r}, by {a}: {s}', { r: w.by.revision, a: w.by.author, s: w.by.summary }));
+    S.why = id; out.hidden = false; out.replaceChildren(...(lines.length ? lines : [t('Nothing is recorded or measured about this shot.')]).map(x => el('span', 'why-line', x)));
+  } catch (e) { ctx.toast(e.message); }
+}
+function renderWhy() { const b = $('shot-why'); if (!b) return; b.disabled = ctx.busy() || ctx.state.selection.size !== 1; if (S.why && !ctx.state.selection.has(S.why)) { S.why = null; $('shot-why-text').hidden = true; } }
+
 // ------------------------------------------------------------------ open a timeline
 async function openTimeline(ev) {
   ev.preventDefault();
@@ -150,13 +196,15 @@ function renderCopies() {
   root.replaceChildren(...nodes);
 }
 
-export function renderControl() { renderJob(); renderLock(); renderTracks(); renderTrackBoxes(ctx.state.playhead); }
+/** The controls of the selected shot: redrawn on every selection, not only when the project changes. */
+export function renderShotControls() { if (ctx) { renderLock(); renderWhy(); } }
+export function renderControl() { renderJob(); renderLock(); renderTracks(); renderInsets(); renderWhy(); renderTrackBoxes(ctx.state.playhead); }
 export function resetControl() { S.copies = null; S.merge = null; S.report = null; renderCopies(); renderImportReport(); }
 export function onTabControl(tab) { if (tab === 'history') loadCopies(); }
 export function initControl(context) {
   ctx = context;
   $('job-stop').onclick = stopJob; $('job-resume').onclick = resumeJob;
-  $('shot-locked').onchange = toggleLock;
+  $('shot-locked').onchange = toggleLock; $('shot-why').onclick = why;
   $('copy-make').onclick = makeCopy;
   for (const id of ['welcome-timeline', 'create-timeline']) $(id).onclick = () => { $('create-dialog').close(); $('timeline-message').textContent = ''; $('timeline-dialog').showModal(); };
   $('timeline-form').onsubmit = openTimeline;

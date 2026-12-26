@@ -190,7 +190,14 @@ export function buildAutoEdit({ sources, options = {}, goal = {}, beats = [], tr
     steps.push(`${rows.length} highlight shot(s), energy build-up, strongest moment first`);
   }
   if (!rows.length) throw new Error('No footage could be selected; try keep:"most" or a longer duration.');
-  let clips = rows.slice(0, LIMITS.clips).map(r => ({ id: newClipId(), sourceIndex: r.sourceIndex, start: r.start, end: r.end }));
+  // The rule that picked each shot, for studio_timeline {explain:true}. Recorded here because it cannot be read back later.
+  const reasons = {}, count = rows.length;
+  let clips = rows.slice(0, LIMITS.clips).map((r, i) => {
+    const id = newClipId();
+    reasons[id] = keep === 'most' ? 'kept in recorded order: usable footage that fits the length' : keep === 'story' ? 'kept in recorded order: the weakest stretches were dropped to reach the length'
+      : i === 0 ? 'opening: the strongest stretch that was found' : i === count - 1 && count > 2 ? 'closing: the second strongest stretch' : `build-up: place ${i + 1} of ${count}, ordered from calm to strong`;
+    return { id, sourceIndex: r.sourceIndex, start: r.start, end: r.end };
+  });
 
   // 2. Hook variants: the strongest possible first seconds.
   let variants = [];
@@ -205,6 +212,9 @@ export function buildAutoEdit({ sources, options = {}, goal = {}, beats = [], tr
     })].filter(v => v.clips.length);
     variants.sort((a, b) => b.hook - a.hook);
     clips = variants[0].clips;
+    const known = v => clips.find(c => !reasons[c.id] && v(c));
+    for (let c = known(x => x.label === 'hook'); c; c = known(x => x.label === 'hook')) reasons[c.id] = `opening: ${variants[0].label} scored highest of ${variants.length} openings (${variants[0].hook}/100, from motion, sound and cuts in the first 3 s)`;
+    for (const c of clips) reasons[c.id] ??= 'the rest of a shot whose strongest part became the opening';
     steps.push(`opening: ${variants[0].label} (hook ${variants[0].hook}/100; tried ${variants.length})`);
   }
 
@@ -263,7 +273,7 @@ export function buildAutoEdit({ sources, options = {}, goal = {}, beats = [], tr
   if (fixed.length) steps.push(`auto-fixed: ${fixed.join(', ')}`);
   const used = state.clips.reduce((s, c) => s + c.end - c.start, 0);
   return {
-    clips: state.clips, options: state.options,
+    clips: state.clips, options: state.options, reasons: Object.fromEntries(state.clips.filter(c => reasons[c.id]).map(c => [c.id, reasons[c.id]])),
     variants: variants.map(v => ({ label: v.label, hook: v.hook, moment: v.moment, clips: coreClips(v.clips) })),
     report: {
       platform: goal.platform ?? 'shorts', platformName: platform.name, pace: goal.pace ?? platform.pace, keep,
@@ -277,3 +287,67 @@ export function buildAutoEdit({ sources, options = {}, goal = {}, beats = [], tr
 }
 
 export function layoutSummary(clips) { return layout(clips).map(r => ({ id: r.id, sourceIndex: r.sourceIndex, start: r.start, end: r.end, timelineIn: r3(r.timelineStart), timelineOut: r3(r.timelineEnd) })); }
+
+// ---------------------------------------------------------------- versions that really differ
+
+/**
+ * How much of two edits is the same, 0–1: the footage they share, and whether it plays in the same order. Sampled
+ * every half second, so a cut that moves a little does not make an edit "different".
+ */
+export function editSimilarity(a, b) {
+  const walk = clips => { const out = []; for (const c of clips) for (let t = c.start; t < c.end - 0.05; t += STEP) out.push(`${c.sourceIndex}:${Math.floor(t / STEP + 1e-6)}`); return out; };
+  const x = walk(a), y = walk(b), at = new Map(y.map((k, i) => [k, i]));
+  const shared = x.map(k => at.get(k)).filter(i => i !== undefined);
+  if (!shared.length || !y.length) return 0;
+  let kept = 0; for (let i = 1; i < shared.length; i++) if (shared[i] > shared[i - 1]) kept++;
+  const order = shared.length > 1 ? kept / (shared.length - 1) : 1;
+  return r3(Math.min(1, shared.length / Math.max(x.length, y.length)) * (0.4 + 0.6 * order));
+}
+
+/** The numbers two edits of the same footage are compared on. All measured; none says which one is better to watch. */
+export function measureEdit({ clips, sources, options = {}, beats = [], transcripts = {}, curves = curvesFor(sources) }) {
+  const rows = layout(clips), duration = totalDuration(clips), lengths = rows.map(r => r.timelineEnd - r.timelineStart), cuts = rows.slice(1);
+  const review = reviewEdit({ clips, sources, options, beats, analyzed: true, curves });
+  const share = list => (list.length ? Math.round(100 * list.filter(Boolean).length / list.length) : null);
+  const words = i => transcripts[i]?.words ?? [];
+  const spoken = Object.keys(transcripts).length > 0;
+  return {
+    duration: r3(duration), shots: clips.length, averageShot: r3(mean(lengths)), longestShot: r3(Math.max(0, ...lengths)), cutsPerMinute: Math.round(60 * cuts.length / Math.max(1, duration)),
+    hook: hookScore(clips, sources, 3, curves).score, review: review.score,
+    cutsOnBeat: beats.length ? share(cuts.map(r => beats.some(b => Math.abs(b - r.timelineStart) <= 0.06))) : null,
+    cutsInsideWord: spoken ? rows.filter(r => words(r.sourceIndex).some(w => (r.start > w.start + 0.06 && r.start < w.end - 0.06) || (r.end > w.start + 0.06 && r.end < w.end - 0.06))).length : null,
+  };
+}
+
+/**
+ * Other versions of an edit made by buildAutoEdit: the same footage in recorded order (or the highlights, when the
+ * edit is in order), another pace, and other openings. Only versions that differ enough from the edit and from each
+ * other are returned (similarity under 0.8), the most different first.
+ */
+export function buildVariants(input, main, { count = 2, limit = 0.8 } = {}) {
+  const { goal = {} } = input, { keep, pace } = main.report, tries = [];
+  const attempt = (label, change) => {
+    try { const v = buildAutoEdit({ ...input, goal: { ...goal, duration: main.report.duration, hook: false, ...change } }); tries.push({ label, kind: 'structure', clips: v.clips, options: v.options, reasons: v.reasons }); } catch { /* not enough footage for this one */ }
+  };
+  if (keep === 'highlights') attempt('Told in order', { keep: 'story' }); else attempt('Highlights first', { keep: 'highlights', hook: goal.hook });
+  if (pace === 'calm') attempt('Faster', { pace: 'balanced', keep: keep === 'most' ? 'story' : keep, hook: goal.hook }); else attempt('Calmer', { pace: pace === 'punchy' ? 'balanced' : 'calm', hook: goal.hook });
+  if (pace === 'balanced') attempt('Faster', { pace: 'punchy', hook: goal.hook });
+  for (const v of main.variants.slice(1)) tries.push({ label: v.label, kind: 'opening', clips: v.clips, options: null, reasons: {} });
+  const chosen = [{ clips: main.clips }], out = [];
+  while (out.length < count) {
+    const rest = tries.filter(v => !out.includes(v)).map(v => ({ v, near: Math.max(...chosen.map(c => editSimilarity(c.clips, v.clips))) })).filter(x => x.near < limit).sort((a, b) => a.near - b.near);
+    if (!rest.length) break;
+    const { v } = rest[0]; chosen.push(v); out.push(v);
+  }
+  return out.map(v => ({ ...v, similarity: editSimilarity(main.clips, v.clips) }));
+}
+
+/** Per measurement, which version has the best value (null when they are equal or not measured). */
+export function bestPer(rows) {
+  const better = { hook: 1, review: 1, cutsOnBeat: 1, cutsInsideWord: -1 };
+  return Object.fromEntries(Object.entries(better).map(([key, sign]) => {
+    const known = rows.filter(r => Number.isFinite(r.measured[key])); if (known.length < 2) return [key, null];
+    const top = Math.max(...known.map(r => sign * r.measured[key])), winners = known.filter(r => sign * r.measured[key] === top);
+    return [key, winners.length === known.length ? null : winners.map(r => r.label)];
+  }));
+}
