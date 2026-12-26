@@ -54,8 +54,9 @@ jobs:
         env:
           VERSION: ${{ steps.gate.outputs.version }}
         run: |
+          # --prefer-online: the check above left the old answer in npm's cache, which stays valid for about five minutes
           for i in $(seq 1 30); do
-            npm view "ai-edit-studio@$VERSION" version >/dev/null 2>&1 && exit 0
+            npm view --prefer-online "ai-edit-studio@$VERSION" version >/dev/null 2>&1 && exit 0
             sleep 10
           done
           echo "::error::npm does not serve ai-edit-studio@$VERSION after five minutes"
