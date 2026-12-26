@@ -18,6 +18,18 @@ Set up every agent app at once: `node cli.mjs install` (see INSTALL.md). The ser
 the hidden daemon when needed; HTTP callers start it with `node server.mjs` or the start script.
 Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your name on every revision.
 
+## New in 0.16 — evidence (71 tools)
+
+- `studio_timeline {projectId, explain:true}` adds `why` to every clip: `by` (revision, author, summary), `rule` (the rule an
+  automatic edit used) and `measured` (rank in its own recording, scene change, beat, words). Use it when the user asks why
+  something is there. A missing field means it is not known: say so.
+- `studio_auto_edit {variants:true}` makes up to two versions with another order, pace or opening. `autoEdit.comparison` has the
+  same measurements for each and the best value per row. They describe technique, not taste: let the user watch
+  (`studio_compare`) and choose, then `studio_merge_edits {projectId, revision, from:<version>, prefer:"theirs"}`.
+- `options.insets: [{x, y, w, h, position:"top"|"bottom"|…, size}]` shows a part of the source picture (face cam, map, score) on
+  top of the crop in 9:16 and 4:5 renders. Fractions of the SOURCE picture; look at `studio_frame {sourceIndex, time}` first.
+- `studio_watch` measures all texts, `title`, `endTitle`, `label` and up to 60 captions; `watched.coverage` says how much.
+
 ## New in 0.15 — in control (71 tools)
 
 - `studio_queue {action:"stop", projectId}` ends the running job of that project; `{action:"resume", projectId}` continues
@@ -42,8 +54,7 @@ Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your n
   everything `studio_check` reports, in one score and grade.
 - `{action:"fix", revision, apply?:"safe"|"all", maxPasses?}` runs the finish loop as a job; `studio_wait`, then
   `{action:"report", image:true}` → `passes`, `fixed`, `remaining`, the final `file`, a before/after sheet and `undo`.
-- Limits: at most 12 texts and 6 caption cues per render; the fixed `title`, `endTitle` and `label` are not measured.
-  Details below in [Watch and fix](#watch-and-fix-studio_watch) and in [docs/WATCH.md](docs/WATCH.md).
+- Details below in [Watch and fix](#watch-and-fix-studio_watch) and in [docs/WATCH.md](docs/WATCH.md).
 
 ## New in 0.13 — retakes, censor, split screen, green screen and a ship gate (67 tools)
 

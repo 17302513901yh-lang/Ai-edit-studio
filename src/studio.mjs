@@ -16,11 +16,12 @@ import { applyOperations, brokenProtection, protectionError, coreClips, diffEdit
 import { analyzeMusicFile, timelineBeats } from './beats.mjs';
 import { reviewEdit, describeTimeline, curvesFor, highlights as findHighlights, hookScore } from '../public/insights.js';
 import { templateOptions } from './templates.mjs';
+import { explainClips, originOf } from './explain.mjs';
 import { parseTimeline, buildFromTimeline, framesOfTimecode, mediaKey, pathOfUrl } from './timeline-import.mjs';
 import { mergeEdits } from './merge.mjs';
 import { decodeTrackFrames, trackBox, normalizeTracks, MAX_TRACKS } from './track.mjs';
 import { parseSrt, parseSrtCues, parseVtt, parseVttCues } from '../public/captions.js';
-import { buildAutoEdit, PLATFORMS } from './autoedit.mjs';
+import { buildAutoEdit, buildVariants, measureEdit, bestPer, PLATFORMS } from './autoedit.mjs';
 import { transcribeFile, speechStatus, parseWhisperJson } from './transcribe.mjs';
 import { normalizeWords, wordsFromSegments, findFillers, wordRanges, findPauses, matchPhrase, wordsInEdit, captionsFromEdit, transcriptText } from '../public/transcript.js';
 import { framingAt } from './track.mjs';
@@ -852,6 +853,20 @@ export async function reviewProject(id) {
     beats: projectBeats(project), analyzed: project.sources.some(s => s.motion?.length),
     captionsDropped: Number(project.captionsDropped) || 0, captionsDroppedSources: project.captionsDroppedSources ?? [] }) };
 }
+async function explainProject(project) {
+  if (!project.plan) return [];
+  const clips = project.plan.clips, revisions = [], open = new Set(clips.map(c => c.id)), base = path.join(folder(project.id), 'history');
+  // Newest first, and no further back than needed: until every shot has its origin.
+  const names = (await fs.readdir(base).catch(() => [])).filter(n => /^rev-\d{6}\.json$/.test(n)).sort().reverse().slice(0, 200);
+  for (const name of names) {
+    let r; try { r = await readJson(path.join(base, name)); } catch { break; }
+    revisions.push({ revision: r.revision, author: r.author, summary: r.summary, at: r.at, clips: r.clips });
+    for (const c of clips) if (open.has(c.id) && !originOf(c, [{ clips: r.clips }])) open.delete(c.id);
+    if (!open.size) break;
+  }
+  return explainClips({ clips, sources: project.sources, curves: project.sources.some(s => s.motion?.length || s.audio?.length) ? curvesFor(project.sources) : null, beats: projectBeats(project),
+    transcripts: await loadTranscripts(project), revisions, reasons: project.reasons ?? {} });
+}
 export async function timelineProject(id, request = {}) {
   const project = await getProject(id);
   const all = project.plan ? describeTimeline({ clips: project.plan.clips, sources: project.sources, options: project.options, beats: projectBeats(project) }) : [];
@@ -861,6 +876,10 @@ export async function timelineProject(id, request = {}) {
   const offset = Math.max(0, Number(request.offset) || 0), limit = Math.max(1, Math.min(200, Number(request.limit) || 200));
   const matching = rows.length;
   rows = rows.slice(offset, offset + limit);
+  if (request.explain === true || request.explain === 'true') {
+    const why = new Map((await explainProject(project)).map(x => [x.id, x.why]));
+    rows = rows.map(r => ({ ...r, why: why.get(r.id) }));
+  }
   return { revision: project.revision, duration: project.plan?.actualDuration ?? 0, clipCount: project.plan?.clips.length ?? 0, matching, offset, returned: rows.length,
     ...(matching > offset + rows.length ? { next: { offset: offset + rows.length, limit } } : {}),
     sections: sectionsOf(project).map(x => ({ name: x.name, start: x.start, end: x.end, clips: x.clips })),
@@ -1301,10 +1320,10 @@ export async function autoEditProject(id, request = {}) {
     project.message = 'Auto-edit: choosing the best moments…'; project.progress = 60;
     const transcripts = await loadTranscripts(project);
     let built;
+    const goal = { platform: request.platform ?? 'shorts', duration: request.duration, pace: request.pace, keep: request.keep, hook: request.hook, hookText: request.hookText,
+      title: request.title, cta: request.cta, label: request.label, transitions: request.transitions, beatSync: request.beatSync };
     try {
-      built = buildAutoEdit({ sources: project.sources, options: project.options, beats, transcripts,
-        goal: { platform: request.platform ?? 'shorts', duration: request.duration, pace: request.pace, keep: request.keep, hook: request.hook, hookText: request.hookText,
-          title: request.title, cta: request.cta, label: request.label, transitions: request.transitions, beatSync: request.beatSync } });
+      built = buildAutoEdit({ sources: project.sources, options: project.options, beats, transcripts, goal });
     } catch (e) { throw new StudioError('AUTO_EDIT_FAILED', e.message); }
     const before = editState(project);
     project.options = await checkedOptions(built.options);
@@ -1313,6 +1332,7 @@ export async function autoEditProject(id, request = {}) {
     if (request.brand) project.options = await checkedOptions({ ...project.options, ...brandOptions(await getBrand(request.brand)) });
     if (request.brief) project.options.brief = String(request.brief).slice(0, 2000);
     project.plan = validateClips(built.clips, project.sources); project.plan.style = project.options.style;
+    project.reasons = built.reasons;
     project.revision++;
     await recordRevision(project, before, { by: request.author ?? 'agent', summary: `Auto-edit for ${platform.name}: ${built.report.shots} shots, ${built.report.duration.toFixed(1)} s` });
     // Smart reframe for vertical/feed platforms (one more revision, so it can be undone separately).
@@ -1330,18 +1350,30 @@ export async function autoEditProject(id, request = {}) {
         built.report.steps.push(`reframed ${ops.length} shot(s) for ${reframeAspect} (${results.filter(r => r.focus?.pan).length} panning)`);
       }
     }
-    // Optional A/B projects for the other hooks.
-    const variantProjects = [];
+    // Other versions as projects of their own: another order, pace or opening, only when they really differ.
+    const variantProjects = []; let comparison = null;
     if (request.variants === true) {
-      for (const v of built.variants.slice(1, 3)) {
-        const copy = await duplicateProject(id, { name: `${project.name} · ${v.label}`, author: request.author ?? 'agent' });
+      const input = { sources: project.sources, options: project.options, beats, transcripts, goal };
+      const measure = (clips, options) => measureEdit({ clips, sources: project.sources, options, beats, transcripts });
+      const rows = [{ label: 'This edit', projectId: id, similarity: 1, measured: measure(coreClips(project.plan.clips), project.options) }];
+      for (const v of buildVariants(input, built)) {
+        const copy = await duplicateProject(id, { name: `${project.name} · ${v.label}`.slice(0, 100), author: request.author ?? 'agent' });
         try {
-          const result = await editProject(copy.id, { revision: copy.revision, author: request.author ?? 'agent', summary: `Auto-edit variant: ${v.label} (hook ${v.hook})`, operations: [{ op: 'replace', clips: v.clips }] });
-          variantProjects.push({ projectId: copy.id, label: v.label, hook: v.hook, revision: result.project.revision });
-        } catch { /* a variant that fails validation is skipped */ }
+          const fromEdit = Object.fromEntries(['captions', 'style', 'duration'].filter(k => v.options?.[k] !== undefined).map(k => [k, v.options[k]]));
+          let result = await editProject(copy.id, { revision: copy.revision, author: request.author ?? 'agent', summary: `Auto-edit version: ${v.label}`, operations: [{ op: 'replace', clips: v.clips }, ...(Object.keys(fromEdit).length ? [{ op: 'set_options', options: fromEdit }] : [])] });
+          const target = await getProject(copy.id); target.reasons = v.reasons; await persist(target);
+          if (reframeAspect && ASPECTS[reframeAspect]) {
+            const ops = reframeOperations(await computeReframe(target, { aspect: reframeAspect }));
+            if (ops.length) result = await editProject(copy.id, { revision: result.project.revision, author: request.author ?? 'agent', summary: `Smart reframe ${reframeAspect}: ${ops.length} shot(s)`, operations: ops });
+          }
+          const measured = measure(v.clips, project.options);
+          variantProjects.push({ projectId: copy.id, label: v.label, kind: v.kind, hook: measured.hook, similarity: v.similarity, revision: result.project.revision });
+          rows.push({ label: v.label, projectId: copy.id, similarity: v.similarity, measured });
+        } catch (e) { if (e.code === 'JOB_STOPPED') throw e; steps.push(`version "${v.label}" left out: ${String(e.message).slice(0, 120)}`); }
       }
+      comparison = { rows, best: bestPer(rows), note: rows.length > 1 ? 'Measurements of pace and technique, not of taste: watch the versions (studio_compare puts two side by side). Take one over with studio_merge_edits {projectId, from:<version>, prefer:"theirs"}.' : 'No version differed enough from this edit (the footage leaves no other choice).' };
     }
-    project.autoEdit = { ...built.report, steps: [...steps, ...built.report.steps], variants: built.variants.map(v => ({ label: v.label, hook: v.hook, moment: v.moment })), variantProjects, revision: project.revision, at: new Date().toISOString() };
+    project.autoEdit = { ...built.report, steps: [...steps, ...built.report.steps], variants: built.variants.map(v => ({ label: v.label, hook: v.hook, moment: v.moment })), variantProjects, ...(comparison ? { comparison } : {}), revision: project.revision, at: new Date().toISOString() };
     await persist(project);
     if (request.render || request.preview) {
       project.status = request.preview ? 'previewing' : 'rendering';
@@ -1847,11 +1879,12 @@ export async function importTimeline(request = {}) {
 
   // Options: our own export brings its settings back; from other editors music, voice, titles and markers come along.
   const own = timeline.own?.options && built.ownShots ? timeline.own.options : null, options = {};
-  if (own) for (const [k, v] of Object.entries(own)) if (!['overlays', 'texts', 'markers', 'music', 'narration', 'logo', 'lut', 'brand', 'tracks', 'captions', 'bleeps'].includes(k)) options[k] = v;
+  if (own) for (const [k, v] of Object.entries(own)) if (!['overlays', 'texts', 'markers', 'music', 'narration', 'logo', 'lut', 'brand', 'tracks', 'insets', 'captions', 'bleeps'].includes(k)) options[k] = v;
   if (own) {
     // Source-timed lists refer to sources by number; the numbers can differ now.
     const moved = new Map((timeline.own.sources ?? []).map(s => [s.index, byFile.get(located.get(mediaKey({ file: pathOfUrl(s.file), name: s.name })))]));
     for (const k of ['tracks', 'captions', 'bleeps']) if (Array.isArray(own[k])) options[k] = own[k].filter(x => Number.isInteger(moved.get(x.sourceIndex))).map(x => ({ ...x, sourceIndex: moved.get(x.sourceIndex) }));
+    if (Array.isArray(own.insets)) options.insets = own.insets.filter(x => x.sourceIndex === undefined || Number.isInteger(moved.get(x.sourceIndex))).map(x => (x.sourceIndex === undefined ? x : { ...x, sourceIndex: moved.get(x.sourceIndex) }));
     for (const k of ['music', 'narration', 'logo', 'lut']) if (own[k]) { if (await fs.stat(own[k]).catch(() => null)) options[k] = own[k]; else built.skipped.push(`${k}: ${own[k]} is not there (anymore).`); }
     if (own.brand) { try { await getBrand(own.brand); options.brand = own.brand; } catch { built.skipped.push(`Brand kit "${own.brand}" does not exist here.`); } }
     options.texts = own.texts ?? [];
@@ -2874,7 +2907,7 @@ async function watchExport(project, item, { platform = null, draft = false } = {
       else {
         const shift = rows => rows.map(r => ({ ...r, start: r.start + intro, end: r.end + intro }));
         const cues = mapCaptions(normalizeCaptions(options.captions ?? []), clips, Number(options.captionOffset) || 0);
-        const picture = await watchPicture({ file: item.output, width: qc.width, height: qc.height, vertical: qc.width <= qc.height, duration: intro + total,
+        const picture = await watchPicture({ file: item.output, width: qc.width, height: qc.height, vertical: qc.width <= qc.height, duration: intro + total, start: intro, fixed: { title: options.title, endTitle: options.endTitle, label: options.label },
           texts: shift(normalizeTexts(options.texts ?? []).filter(t => t.start < total - 0.05).map(t => ({ ...t, end: Math.min(t.end, total) }))), cues: shift(cues),
           captionStyle: ['box', 'bold', 'minimal'].includes(options.captionStyle) ? options.captionStyle : 'box', captionPosition: ['low', 'middle', 'high'].includes(options.captionPosition) ? options.captionPosition : 'low',
           captionAnimation: options.captionAnimation ?? 'none', captionCase: options.captionCase ?? 'normal', colors: look.colors ?? {}, fontFile,
@@ -2882,9 +2915,10 @@ async function watchExport(project, item, { platform = null, draft = false } = {
           platform, dir: path.join(folder(id), 'watch', 'tmp'), tools, hasAss: caps.ass !== false });
         // text indexes and times are those of the edit (the intro only moved where we looked): the times of the fixes too
         extra.push(...picture.issues.map(i => toTimeline(i, intro)));
-        Object.assign(watched, { frames: picture.measured.frames, texts: picture.measured.texts, captions: picture.measured.captions, safeZone: picture.measured.safeZone, size: picture.measured.size });
+        Object.assign(watched, { frames: picture.measured.frames, texts: picture.measured.texts, fixed: picture.measured.fixed, captions: picture.measured.captions, safeZone: picture.measured.safeZone, size: picture.measured.size });
         if (platform && !picture.measured.safeZone && SAFE_ZONES[platform]) watched.skipped.push(`${platform} interface zones: they are for a 9:16 render, this one is ${qc.width}×${qc.height}`);
-        if (options.title || options.endTitle || options.label) watched.skipped.push('the fixed opening title, end title and label (only texts and captions are measured)');
+        const part = [picture.measured.texts, picture.measured.fixed, picture.measured.captions], all = part.reduce((a, x) => a + x.total, 0), seen = part.reduce((a, x) => a + x.measured, 0);
+        if (all) watched.coverage = { onScreen: all, measured: seen, percent: Math.round(100 * seen / all) };
       }
     } catch (e) { watched.skipped.push(`text and captions: ${e.message}`); }
   }

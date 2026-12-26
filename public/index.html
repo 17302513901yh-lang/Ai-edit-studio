@@ -9,7 +9,7 @@
 <body>
 <a class="skip" href="#app">Skip to the editor</a>
 <header class="topbar">
-  <a class="brand" href="/" title="Home"><span class="mark" aria-hidden="true">▸</span><span class="brand-name">AI EDIT <b>STUDIO</b></span><small>DIRECTOR 0.15</small></a>
+  <a class="brand" href="/" title="Home"><span class="mark" aria-hidden="true">▸</span><span class="brand-name">AI EDIT <b>STUDIO</b></span><small>DIRECTOR 0.16</small></a>
   <div class="project-bar" id="project-bar" hidden>
     <span id="project-title" class="project-title"></span>
     <span id="revision" class="chip" title="Saved revision"></span>
@@ -95,6 +95,7 @@
           <img id="stage-img" class="stage-img" alt="" hidden>
           <video id="stage-layer" class="stage-layer" muted playsinline preload="auto" hidden></video>
           <canvas id="stage-key" class="stage-layer" hidden></canvas>
+          <div id="stage-insets" class="stage-insets" aria-hidden="true"></div>
           <div id="stage-regions" class="stage-regions" aria-hidden="true"></div>
           <div id="stage-tracks" class="stage-tracks" aria-hidden="true"></div>
           <div id="overlay-title" class="overlay-title" hidden></div>
@@ -148,6 +149,8 @@
           <div class="shot-head"><strong id="shot-title">Shot</strong><span id="shot-meta" class="muted small"></span></div>
           <label>Label <small>visible to you and your agent</small><input id="shot-label" maxlength="60" placeholder="e.g. hook, landing, reveal"></label>
           <label class="toggle" title="P"><input id="shot-locked" type="checkbox"> Protect this shot <small>no tool or agent may cut, move or remove it</small></label>
+          <div class="row-actions"><button type="button" id="shot-why" class="ghost" title="Who made this shot, the rule that picked it, and what was measured">? Why is this shot here</button></div>
+          <p id="shot-why-text" class="help" role="status" hidden></p>
           <label>Source<select id="shot-source"></select></label>
           <div class="two">
             <label>In · source s<span class="nudge"><button type="button" data-nudge="start:-0.1">−</button><input id="shot-start" type="number" step="0.01" min="0"><button type="button" data-nudge="start:0.1">+</button></span></label>
@@ -198,10 +201,12 @@
           <fieldset class="framing"><legend>Hide part of the picture <small>blur · pixelate · box</small></legend>
             <div id="region-list" class="overlay-list"></div>
             <div id="track-list" class="overlay-list"></div>
+            <div id="inset-list" class="overlay-list"></div>
             <p id="track-busy" class="help" role="status" hidden>Following the subject…</p>
             <div class="row-actions"><button type="button" id="region-add" class="ghost" title="Add an area at the playhead; then set where it is and for how long">Hide an area at playhead</button></div>
             <p class="help">For a face, a licence plate or a name. Drag the outline in the monitor to move it and its corner to resize it; the render blurs it.</p>
             <p class="help">Something that moves: put the outline on it once and click “Follow it”. The area then moves along through the whole shot, also after you cut or re-time it.</p>
+            <p class="help">A face cam, map or score that falls outside a vertical crop: put the outline on it and click “On top in 9:16”.</p>
           </fieldset>
         </div>
       </div>
@@ -492,7 +497,7 @@
   <div class="two"><label>Hook text <small>first seconds</small><input id="auto-hook" maxlength="120" placeholder="e.g. WAIT FOR IT"></label><label>Call to action<input id="auto-cta" maxlength="100" placeholder="e.g. Follow for part 2"></label></div>
   <label>Brand kit<select id="auto-brand"><option value="">— None —</option></select></label>
   <label class="toggle"><input id="auto-render" type="checkbox" checked> Render the platform formats right away</label>
-  <label class="toggle"><input id="auto-variants" type="checkbox"> Also make A/B projects with the other hooks</label>
+  <label class="toggle"><input id="auto-variants" type="checkbox"> Also make up to two other versions <small>another order, pace or opening, measured side by side</small></label>
   <p id="auto-message" role="status" class="help"></p>
   <button id="auto-submit" class="primary wide" type="submit">✦ Make my edit</button>
 </form></dialog>

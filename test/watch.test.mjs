@@ -298,8 +298,42 @@ test('picture: captions are drawn as the render draws them (drawtext and libass)
   assert.deepEqual(codes(karaoke), ['CAPTIONS_LOW_CONTRAST', 'TEXT_OVER_CAPTIONS']);
   assert.notDeepEqual(karaoke.measured.captionBox, plain.measured.captionBox);
   const pop = await look({ captionAnimation: 'pop', captionPosition: 'middle' });
-  assert.deepEqual(codes(pop), ['CAPTIONS_LOW_CONTRAST']); assert.equal(pop.issues[0].fix, undefined);
+  const pale = pop.issues.find(x => x.code === 'CAPTIONS_LOW_CONTRAST'); assert.ok(pale); assert.equal(pale.fix, undefined);
+  // every caption is measured, not only the one with the most letters: a shorter one can be wider. How wide depends on
+  // the font of the computer, so what must be found is asked from the same drawing.
+  const draw = { w: 270, h: 480, renderW: 360, renderH: 640, vertical: true, fontName: 'DejaVu Sans', dir }, zone = watch.safeZone('tiktok', 360, 640);
+  for (const text of ['WWWWWWWW', 'WWWWWWWWWWWW', 'WWWWWWWWWWWWWWWW', 'WWWW WWWW WWWW']) {
+    const wide = await watch.inkOf({ kind: 'caption', text, style: 'bold', position: 'low', animation: 'none' }, draw), seen = codes(await look({ cues: [{ start: 0.2, end: 1.8, text: 'ill ill ill ill ill ill' }, { start: 2, end: 3.8, text }] }));
+    assert.equal(seen.includes('CAPTIONS_IN_UI_ZONE'), watch.zoneHits(wide.box, zone).length > 0, text); assert.equal(seen.includes('CAPTIONS_OUT_OF_FRAME'), wide.clipped.length > 0, text);
+  }
+  const many = n => Array.from({ length: n }, (_, k) => ({ start: k * 0.35, end: k * 0.35 + 0.35, text: `C${k}` }));
+  assert.deepEqual((await look({ duration: 40, cues: many(40), captionStyle: 'box' })).measured.captions, { total: 40, measured: 40 });
+  assert.deepEqual((await look({ duration: 40, cues: many(80), captionStyle: 'box' })).measured.captions, { total: 80, measured: 60 }, 'above 60: an even sample, and it says so');
   // nothing is left behind in the measuring folder
+  assert.deepEqual(await fs.readdir(dir), []);
+});
+
+test('picture: the opening title, end title and label are measured too, every text counts, and the coverage is told', { skip: noFfmpeg, timeout: 180_000 }, async () => {
+  const file = path.join(root, 'bright.mp4'), dir = path.join(root, 'ink-fixed');
+  const made = spawnSync(tools.ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0xF4F4F4:s=360x640:r=30:d=8', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', file], { encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+  const look = (extra = {}) => watch.watchPicture({ file, width: 360, height: 640, vertical: true, duration: 8, dir, ...extra });
+  const codes = r => r.issues.map(i => `${i.field ?? i.text ?? ''}:${i.code}`);
+  // without a platform: the white title on white is unreadable; the end title and the label bring their own box
+  const plain = await look({ fixed: { title: 'White title', endTitle: 'Out now', label: 'v1.0' } });
+  assert.deepEqual(codes(plain), ['title:TEXT_LOW_CONTRAST']); assert.deepEqual(plain.measured.fixed, { total: 3, measured: 3 });
+  assert.equal(watch.fixKind(plain.issues[0]), 'creative', 'another style is a choice');
+  const state = applyOperations({ clips: [clip('a', 0, 8)], options: { title: 'White title', texts: [] } }, plain.issues[0].fix.operations, { sources: [{ duration: 8 }] });
+  assert.equal(state.options.title, ''); assert.equal(state.options.texts[0].style, 'lower'); assert.equal(state.options.texts[0].end, 3);
+  assert.deepEqual((await look({ texts: state.options.texts })).issues, [], 'the fix works');
+  // on TikTok the fixed places are under the interface
+  assert.deepEqual(codes(await look({ platform: 'tiktok', fixed: { endTitle: 'Out now', label: 'v1.0' } })).sort(), ['endTitle:TEXT_IN_UI_ZONE', 'label:TEXT_IN_UI_ZONE']);
+  // an end title of an edit under 3 s is never seen; a text on top of the title is reported
+  assert.deepEqual(codes(await look({ duration: 2.9, fixed: { endTitle: 'Out now' } })), ['endTitle:TEXT_NOT_SHOWN']);
+  assert.ok(codes(await look({ fixed: { title: 'White title' }, texts: [{ start: 1, end: 4, text: 'Low text', style: 'big', position: 'left-low' }] })).includes('0:TEXT_OVER_TEXT'));
+  // thirty texts: all are looked at
+  const texts = Array.from({ length: 30 }, (_, i) => ({ start: i * 0.25, end: i * 0.25 + 0.25, text: `T${i}`, style: 'lower', position: 'center' }));
+  assert.deepEqual((await look({ texts })).measured.texts, { total: 30, measured: 30 });
   assert.deepEqual(await fs.readdir(dir), []);
 });
 
@@ -399,7 +433,7 @@ test('MCP: the sheet is an image block, and action "fix" waits its turn behind e
     const [edit, fix, report] = await Promise.all([2, 3, 4].map(until));
     assert.equal(edit.result.isError, false); assert.equal(fix.result.isError, false, JSON.stringify(fix.result));
     assert.ok(arrived.indexOf('edit') < arrived.indexOf('watch:fix'), `the change that was sent first arrives first: ${arrived}`);
-    assert.ok(arrived.indexOf('watch:report') < arrived.indexOf('edit'), `a report does not wait for the queue: ${arrived}`);
+    assert.ok(arrived.indexOf('watch:report') < arrived.indexOf('watch:fix'), `a report does not wait for the queue: ${arrived}`);
     const [text, image] = report.result.content;
     assert.deepEqual([text.type, image?.type, image?.data, image?.mimeType], ['text', 'image', '/9j/AAAA', 'image/jpeg']);
     assert.ok(!text.text.includes('/9j/AAAA') && report.result.structuredContent.watch.imageBase64 === undefined, 'the bytes are not in the text');

@@ -12,7 +12,7 @@ import { initDirector07, render07, onTab07, reset07, decorateExport } from './di
 import { initDirector08, render08, onTab08, reset08 } from './director08.js';
 import { initDirector09, render09, onTab09 } from './director09.js';
 import { initMusic, renderMusic, onTabMusic } from './music.js';
-import { initControl, renderControl, renderJob, renderTrackBoxes, resetControl, onTabControl, toggleLock } from './control.js';
+import { initControl, renderControl, renderShotControls, renderJob, renderTrackBoxes, resetControl, onTabControl, toggleLock } from './control.js';
 import { initWatch, renderWatch, onTabWatch, resetWatch } from './watch.js';
 
 const $ = id => document.getElementById(id);
@@ -322,6 +322,7 @@ function renderInspector() {
   const i = selectedIndex(), clip = state.clips[i];
   $('shot-form').hidden = !clip; $('shot-empty').hidden = Boolean(clip);
   $('analysis-cta').hidden = Boolean(state.clips.length && state.project?.analyzed);
+  renderShotControls();
   if (!clip) return;
   const row = layout(state.clips)[i];
   const many = state.selection.size > 1;

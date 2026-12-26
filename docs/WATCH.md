@@ -15,6 +15,8 @@ finding is a measurement with a time, and every fix is a list of ordinary `studi
 | `TEXT_LOW_CONTRAST` | The text is drawn again exactly as the render draws it (same style, line breaks and font) on a blank frame, so its real box is known. The picture around the letters in up to three frames of the render gives a contrast ratio. Under 1.8:1 for text without its own box is reported. | The first other position where the same frames give 3:1 or more; else the lower-third box behind the text |
 | `TEXT_IN_UI_ZONE` | The text's box reaches into the part of a 9:16 frame that TikTok, Reels, Shorts or a Story covers with its own caption and buttons | A position that is clear of the interface, the captions and other texts |
 | `TEXT_OVER_CAPTIONS` | A text and the captions are on screen at the same time in the same place | As above |
+| `TEXT_OVER_TEXT` | A text and the opening title, end title or label are in the same place at the same time | Another position for the text |
+| `TEXT_NOT_SHOWN` | An end title in an edit under 3 seconds: it never appears | None: remove it or make the edit longer |
 | `TEXT_OUT_OF_FRAME` | The letters run to the edge of the picture | The lower-third style when that fits |
 | `TEXT_TOO_BRIEF` | Less time on screen than the text needs (about 20 characters per second) | A later end time |
 | `CAPTIONS_LOW_CONTRAST`, `CAPTIONS_IN_UI_ZONE`, `CAPTIONS_OUT_OF_FRAME` | The same for captions, on a sample of up to six cues and the longest line; static captions through drawtext, animated ones through libass | `captionStyle:"box"`, another `captionPosition` |
@@ -108,8 +110,8 @@ after   AAA 96  none of the six left; what remains are tips (sources not analyse
 - Measured signals, not taste. It does not know whether the story works, whether a face is covered or whether a
   joke lands. Look at the before/after sheet and at `studio_storyboard {exportId}`.
 - Contrast is measured where the letters are, at up to three moments per text; a background that changes between
-  them can be missed. At most 12 texts and 6 caption cues are measured per render (`watched` says how many).
-- The fixed opening `title`, the `endTitle` and the `label` are not measured, only `texts` and captions.
+  them can be missed. All texts and the fixed `title`, `endTitle` and `label` are measured; of the captions at most 60,
+  spread evenly. `watched.coverage` says how much of what is on screen was measured.
 - Interface zones are guidance from creator guides for 1080×1920 (TikTok 108 px top, 320 bottom, 60 left, 120 right;
   Reels 220 top, 420 bottom; Shorts and Stories the centred 900×1400 box). Platforms do not enforce them and move
   their buttons. They are only applied to 9:16 renders.

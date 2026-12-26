@@ -7,11 +7,12 @@
 // finish loop in studio.mjs can apply them, render again and measure again. Measured signals, not taste.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { endWithJob, jobStopped, killProcess } from './process.mjs';
 import { StudioError } from './paths.mjs';
 import { findFfmpegTools } from './ffmpeg.mjs';
-import { captionDrawStyle, textDrawStyle, captionWrapMax, textWrapMax, wrapLines, filterPath, filterColors } from './render.mjs';
+import { captionDrawStyle, textDrawStyle, fixedDrawStyle, captionWrapMax, textWrapMax, wrapLines, filterPath, filterColors } from './render.mjs';
 import { buildAss } from './captions-ass.mjs';
 import { layout, TEXT_POSITIONS } from '../public/edit-ops.js';
 
@@ -305,8 +306,8 @@ const BOXED_TEXT = new Set(['lower', 'callout', 'note']);
 
 /**
  * Draw one text or caption exactly as the render does (same style string, same line breaks, same font) on a
- * blank frame, and return where its ink is. item: {kind:'text', text, style, position} or
- * {kind:'caption', text, style, position, animation, upper}.
+ * blank frame, and return where its ink is. item: {kind:'text', text, style, position},
+ * {kind:'caption', text, style, position, animation, upper} or {kind:'fixed', field:'title'|'label'|'endTitle', text}.
  */
 export async function inkOf(item, { w, h, renderW = w, renderH = h, vertical, colors = {}, fontFile = null, fontName, fontsDir = null, dir, tools = findFfmpegTools() }) {
   await fs.mkdir(dir, { recursive: true });
@@ -323,6 +324,9 @@ export async function inkOf(item, { w, h, renderW = w, renderH = h, vertical, co
       await fs.writeFile(assFile, buildAss([{ start: 0, end: 2, text: item.text }], { width: renderW, height: renderH, animation: item.animation, style: item.style, position: item.position, colors, fontName, upper: item.upper }), 'utf8');
       filter = `ass=filename='${filterPath(assFile)}'${fontsDir ? `:fontsdir='${filterPath(fontsDir)}'` : ''}`;
       seek = ['-ss', '0.5'];
+    } else if (item.kind === 'fixed') {
+      await fs.writeFile(textFile, item.text, 'utf8');
+      filter = `drawtext=${font}textfile='${filterPath(textFile)}':expansion=none:${fixedDrawStyle(item.field, item.text, renderW, colors)}`;
     } else if (item.kind === 'caption') {
       await fs.writeFile(textFile, wrapLines(item.text, captionWrapMax(item.style, vertical)).join('\n'), 'utf8');
       filter = `drawtext=${font}textfile='${filterPath(textFile)}':expansion=none:${captionDrawStyle(item.style, item.position, renderW, vertical, colors)}:x=(w-text_w)/2`;
@@ -392,23 +396,31 @@ export function spread(items, n) {
   return Array.from({ length: n }, (_, k) => { const index = Math.round(k * (items.length - 1) / (n - 1)); return { item: items[index], index }; });
 }
 
+/** Run a task for every item, a few at a time, results in order: drawing and reading frames is one FFmpeg call each. */
+async function pooled(items, task, workers = Math.max(2, Math.min(6, Math.floor(os.availableParallelism() / 2)))) {
+  const out = new Array(items.length); let next = 0;
+  await Promise.all(Array.from({ length: Math.min(workers, items.length) }, async () => { while (next < items.length) { const i = next++; out[i] = await task(items[i], i); } }));
+  return out;
+}
+
 /** Minimum contrast for letters that only have an outline or a shadow behind them. */
 export const MIN_CONTRAST = 1.8;
 const READ_CHARS_PER_SECOND = 20;
 
 /**
- * Watch the picture of a finished render: every on-screen text (up to maxTexts) and a sample of the captions.
+ * Watch the picture of a finished render: every on-screen text, the fixed opening title, end title and label, and the
+ * captions (all of them up to maxCues, above that an even sample). `measured` says how many were looked at.
  * texts = normalised options.texts (TIMELINE s); cues = mapCaptions(...) (TIMELINE s).
  */
-export async function watchPicture({ file, width, height, vertical, duration, texts = [], cues = [], captionStyle = 'box', captionPosition = 'low', captionAnimation = 'none', captionCase = 'normal',
-  colors = {}, fontFile = null, fontName = 'DejaVu Sans', fontsDir = null, platform = null, dir, tools = findFfmpegTools(), maxTexts = 12, maxCues = 6, hasAss = true }) {
+export async function watchPicture({ file, width, height, vertical, duration, texts = [], fixed = {}, start = 0, cues = [], captionStyle = 'box', captionPosition = 'low', captionAnimation = 'none', captionCase = 'normal',
+  colors = {}, fontFile = null, fontName = 'DejaVu Sans', fontsDir = null, platform = null, dir, tools = findFfmpegTools(), maxTexts = 100, maxCues = 60, hasAss = true }) {
   const size = measureSize(width, height), { w, h } = size;
   const zone = safeZone(platform, width, height);
   const c = filterColors(colors), textRgb = hexRgb(c.text);
   const draw = { w, h, renderW: width, renderH: height, vertical, colors, fontFile, fontName, fontsDir, dir, tools };
-  const issues = [], measured = { frames: 0, texts: { total: 0, measured: 0 }, captions: { total: cues.length, measured: 0 } };
+  const issues = [], measured = { frames: 0, texts: { total: 0, measured: 0 }, fixed: { total: 0, measured: 0 }, captions: { total: cues.length, measured: 0 } };
   const frames = new Map();
-  const frameAt = async t => { const key = t.toFixed(2); if (!frames.has(key)) { frames.set(key, await frameRgb(file, t, size, tools)); measured.frames++; } return frames.get(key); };
+  const frameAt = t => { const key = t.toFixed(2); if (!frames.has(key)) { frames.set(key, frameRgb(file, t, size, tools)); measured.frames++; } return frames.get(key); };
   const zoneText = hits => `the ${hits.join(' and ')} of the frame, where ${platform} puts its own ${hits.includes('right') ? 'buttons' : hits.includes('bottom') ? 'caption and buttons' : 'interface'}`;
 
   // --- captions first: where they sit decides where a text may go
@@ -424,14 +436,20 @@ export async function watchPicture({ file, width, height, vertical, duration, te
     captionBand = band.box;
     if (band.clipped.length) clippedAny = band.clipped;
     if (band.box) { const hits = zoneHits(band.box, zone); if (hits.length) hitsAny = { hits, time: longest.start }; }
-    for (const { item: cue } of sample) {
+    const looked = await pooled(sample, async ({ item: cue }) => {
       const ink = await inkOf(captionItem(cue.text), draw);
-      if (!ink.box) continue;
-      measured.captions.measured++;
-      if (captionBoxed) continue;
+      if (!ink.box) return null;
       const t = clamp((cue.start + cue.end) / 2, 0, Math.max(0, duration - 0.05));
-      const contrast = contrastBehind(await frameAt(t), ink, w, h, textRgb);
-      if (contrast && (!worst || contrast.ratio < worst.ratio)) worst = { ...contrast, time: r2(t), text: cue.text.slice(0, 40) };
+      return { cue, ink, t, contrast: captionBoxed ? null : contrastBehind(await frameAt(t), ink, w, h, textRgb) };
+    });
+    let hard = 0;
+    for (const seen of looked) {
+      if (!seen) continue;
+      measured.captions.measured++;
+      if (!hitsAny) { const hits = zoneHits(seen.ink.box, zone); if (hits.length) hitsAny = { hits, time: seen.cue.start }; }
+      if (!clippedAny && seen.ink.clipped.length) clippedAny = seen.ink.clipped;
+      if (seen.contrast && seen.contrast.ratio < MIN_CONTRAST) hard++;
+      if (seen.contrast && (!worst || seen.contrast.ratio < worst.ratio)) worst = { ...seen.contrast, time: r2(seen.t), text: seen.cue.text.slice(0, 40) };
     }
     if (hitsAny) {
       let fix;
@@ -443,9 +461,44 @@ export async function watchPicture({ file, width, height, vertical, duration, te
     }
     if (clippedAny) issues.push({ severity: 'warning', code: 'CAPTIONS_OUT_OF_FRAME', time: r2(longest.start), message: `The longest caption line runs to the ${clippedAny.join(' and ')} edge of the picture: letters are cut off.`, measured: { box: band.box } });
     if (worst && worst.ratio < MIN_CONTRAST) {
-      issues.push({ severity: 'warning', code: 'CAPTIONS_LOW_CONTRAST', time: worst.time, message: `Captions are hard to read at ${worst.time} s ("${worst.text}"): the picture behind them is almost the colour of the letters (contrast ${worst.ratio}:1, aim for 3:1 or more).`,
-        measured: { contrast: worst.ratio }, ...(!animated || !['pop', 'words'].includes(captionAnimation) ? { fix: { label: 'Captions on a box', operations: [{ op: 'set_options', options: { captionStyle: 'box' } }] } } : {}) });
+      issues.push({ severity: 'warning', code: 'CAPTIONS_LOW_CONTRAST', time: worst.time, message: `Captions are hard to read at ${worst.time} s ("${worst.text}"): the picture behind them is almost the colour of the letters (contrast ${worst.ratio}:1, aim for 3:1 or more).${hard > 1 ? ` ${hard} of ${measured.captions.measured} measured captions have this.` : ''}`,
+        measured: { contrast: worst.ratio, ...(hard > 1 ? { captions: hard } : {}) }, ...(!animated || !['pop', 'words'].includes(captionAnimation) ? { fix: { label: 'Captions on a box', operations: [{ op: 'set_options', options: { captionStyle: 'box' } }] } } : {}) });
     }
+  }
+
+  // --- the fixed texts: opening title (first 3 s), end title (last 3 s) and the label in the corner
+  const FIXED = { title: 'The opening title', endTitle: 'The end title', label: 'The label' }, total = duration - start, fixedInk = [];
+  for (const field of Object.keys(FIXED)) {
+    const text = String(fixed[field] ?? '').replace(/[\r\n\t\0]/g, ' ').trim().slice(0, field === 'label' ? 70 : 100); if (!text) continue;
+    measured.fixed.total++;
+    const from = field === 'endTitle' ? start + Math.max(3, total - 3) : start, to = field === 'title' ? start + Math.min(3, total) : duration;
+    if (to - from < 0.1) { issues.push({ severity: 'warning', code: 'TEXT_NOT_SHOWN', time: r2(duration), field, message: `${FIXED[field]} "${text.slice(0, 40)}" is never on screen: it starts at 3 s and the edit is shorter.` }); measured.fixed.measured++; continue; }
+    const ink = await inkOf({ kind: 'fixed', field, text }, draw); if (!ink.box) continue;
+    measured.fixed.measured++; fixedInk.push({ field, box: ink.box, from, to });
+    const problems = [], hits = zoneHits(ink.box, zone), name = `${FIXED[field]} "${text.slice(0, 40)}"`;
+    if (hits.length) problems.push({ code: 'TEXT_IN_UI_ZONE', message: `${name} reaches into ${zoneText(hits)}.` });
+    if (ink.clipped.length) problems.push({ code: 'TEXT_OUT_OF_FRAME', message: `${name} runs to the ${ink.clipped.join(' and ')} edge of the picture: letters are cut off.` });
+    if (captionBand && overlaps(ink.box, captionBand) && cues.some(q => q.start < to && q.end > from)) problems.push({ code: 'TEXT_OVER_CAPTIONS', message: `${name} and the captions are drawn on top of each other.` });
+    let low = null;
+    if (field === 'title') { // the only one without its own box
+      for (const k of [0.2, 0.5, 0.8]) { const at = clamp(from + (to - from) * k, 0, Math.max(0, duration - 0.05)), q = contrastBehind(await frameAt(at), ink, w, h, [255, 255, 255]); if (q && (!low || q.ratio < low.ratio)) low = { ...q, time: r2(at) }; }
+      if (low && low.ratio < MIN_CONTRAST) problems.push({ code: 'TEXT_LOW_CONTRAST', message: `${name} is hard to read at ${low.time} s: the picture behind it is almost the colour of the letters (contrast ${low.ratio}:1, aim for 3:1 or more).` });
+    }
+    const need = Math.max(1, text.length / READ_CHARS_PER_SECOND + 0.3);
+    if (field !== 'label' && to - from < need - 0.15) issues.push({ severity: 'tip', code: 'TEXT_TOO_BRIEF', time: r2(from), field, message: `${name} is on screen for ${r2(to - from)} s; ${text.length} characters need about ${r2(need)} s to read.` });
+    if (!problems.length) continue;
+    // Its place is fixed, so the way out is an ordinary text with the same words at a place that works.
+    let fix = null;
+    for (const cand of (field === 'label' ? [['note', 'left-low'], ['note', 'left-high'], ['note', 'high']] : [['title', 'center'], ['title', 'high'], ['lower', 'center'], ['lower', 'high'], ['lower', 'low']])) {
+      const other = await inkOf({ kind: 'text', text, style: cand[0], position: cand[1] }, draw);
+      if (!other.box || other.clipped.length || zoneHits(other.box, zone).length || (captionBand && cues.length && overlaps(other.box, captionBand))) continue;
+      let busy = false; for (const o of texts) if (o.start < to && o.end > from && overlaps(other.box, (await inkOf({ kind: 'text', text: o.text, style: o.style, position: o.position }, draw)).box ?? {})) { busy = true; break; }
+      if (busy) continue;
+      if (!BOXED_TEXT.has(cand[0]) && (contrastInBox(await frameAt(clamp((from + to) / 2, 0, Math.max(0, duration - 0.05))), other.box, w, h, textRgb) ?? 99) < 3) continue;
+      fix = { label: `Replace it by a text at "${cand[1]}"`, creative: true, operations: [{ op: 'set_options', options: { [field]: '' } }, { op: 'add_text', start: r3(from), end: r3(to), text, style: cand[0], position: cand[1] }] }; break;
+    }
+    problems.forEach((p, k) => issues.push({ severity: 'warning', code: p.code, time: r2(p.code === 'TEXT_LOW_CONTRAST' ? low.time : from), field, message: p.message,
+      measured: { box: ink.box, ...(p.code === 'TEXT_LOW_CONTRAST' ? { contrast: low.ratio } : {}) }, ...(fix && k === 0 ? { fix } : fix ? { fixedBy: problems[0].code } : {}) }));
   }
 
   // --- on-screen texts
@@ -467,6 +520,8 @@ export async function watchPicture({ file, width, height, vertical, duration, te
     if (ink.clipped.length) problems.push({ code: 'TEXT_OUT_OF_FRAME', message: `${label} runs to the ${ink.clipped.join(' and ')} edge of the picture: letters are cut off.` });
     const underCaption = captionBand && overlaps(ink.box, captionBand) && cues.some(q => q.start < end && q.end > t.start);
     if (underCaption) problems.push({ code: 'TEXT_OVER_CAPTIONS', message: `${label} and the captions are drawn on top of each other.` });
+    const onFixed = fixedInk.find(f => f.from < end && f.to > t.start && overlaps(ink.box, f.box));
+    if (onFixed) problems.push({ code: 'TEXT_OVER_TEXT', message: `${label} and ${FIXED[onFixed.field].toLowerCase()} are drawn on top of each other.` });
     let low = null;
     const times = end - t.start > 2 ? [0.2, 0.5, 0.8] : [0.5];
     const sampleFrames = [];
@@ -489,7 +544,7 @@ export async function watchPicture({ file, width, height, vertical, duration, te
         if (captionBand && busyCaptions && overlaps(other.box, captionBand)) continue;
         let onText = false;
         for (const o of shown) if (o.index !== t.index && o.start < end && o.end > t.start && overlaps(other.box, await placeOf(o))) { onText = true; break; }
-        if (onText) continue;
+        if (onText || fixedInk.some(f => f.from < end && f.to > t.start && overlaps(other.box, f.box))) continue;
         if (!BOXED_TEXT.has(cand.style) && sampleFrames.some(s => (contrastInBox(s.frame, other.box, w, h, textRgb) ?? 99) < 3)) continue;
         const moved = cand.position !== t.position, boxed = cand.style !== t.style;
         fix = { label: `${moved ? `Move to "${cand.position}"` : 'Lower-third box behind the text'}${moved && boxed ? ' on a lower-third box' : ''}`,

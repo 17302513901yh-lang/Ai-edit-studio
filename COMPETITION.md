@@ -11,7 +11,7 @@ No other editor was installed or timed for it.
 - **own test** means it was found by testing this studio.
 - Reviews show that a problem exists. They do not show how often it happens. Vendor blogs have something to sell.
 
-**Status:** ✅ the studio handles it · 🟡 partly · ❌ not yet · ★ new in 0.15
+**Status:** ✅ the studio handles it · 🟡 partly · ❌ not yet · ★ new in 0.15 or 0.16
 
 ## 58 concrete problems
 
@@ -37,13 +37,13 @@ No other editor was installed or timed for it.
 | --- | --- | --- | --- |
 | 12 | Clips stop in the middle of a sentence | OpusClip (G2, reviews) | ✅ sentence-aligned clips; `studio_watch` reports what is left |
 | 13 | Automatic clips miss the strong moment or its context | OpusClip [5] | 🟡 ranked on words, sound and motion, not on meaning |
-| 14 | A good part of the generated clips is thrown away | OpusClip (reviews: 20–40%) | 🟡 the ranking gives reasons; no learning from rejects |
+| 14 | A good part of the generated clips is thrown away | OpusClip (reviews: 20–40%) | 🟡 the ranking gives reasons; nothing is learned from rejects |
 | 15 | Reframing follows the wrong person | OpusClip (G2) | ★ point at the subject once with `studio_track_subject` |
 | 16 | The automatic edit destroys a part that was right | general, own test | ★ protected shots |
-| 17 | It is unclear why the AI made a choice | general | 🟡 hook and clip reasons, review with measurements; no reason per cut |
+| 17 | It is unclear why the AI made a choice | general | ★ per shot: who made it, the rule and the measurements |
 | 18 | The AI assistant uses up credits while fixing its own mistakes | Descript [6] | ✅ no credits |
 | 19 | The AI result cannot be edited afterwards | general | ✅ every result is an ordinary timeline |
-| 20 | Several versions are the same cut with other music | general | 🟡 variants differ in opening; `studio_compare` puts two side by side |
+| 20 | Several versions are the same cut with other music | general | ★ another order, pace or opening; too similar versions are not made |
 | 21 | Repeated takes must be found by hand | general | ✅ `studio_retakes` |
 | 22 | B-roll does not match what is said | Descript [7] | 🟡 matched on file name and label, not on the picture |
 | 23 | An agent says "done" without having looked | own test | ✅ `studio_watch`, `studio_check` |
@@ -58,7 +58,7 @@ No other editor was installed or timed for it.
 | 27 | A thumbnail shows what the video hides | own test | ✅ since 0.14.1, ★ also for moving areas |
 | 28 | A hidden area sits elsewhere in the vertical version | own test | ✅ since 0.14.1 |
 | 29 | Footage must be uploaded to a company | CapCut terms (press), cloud editors | ✅ everything local |
-| 30 | The game HUD falls outside the vertical crop | general | 🟡 follow one element; ❌ no separate HUD layout |
+| 30 | The game HUD falls outside the vertical crop | general | ★ show it again on top of the crop; you point at it once |
 
 ### Moving a project to another editor
 
@@ -85,8 +85,8 @@ No other editor was installed or timed for it.
 | 44 | Shots differ in loudness | general | ✅ `studio_audio_repair`, loudness target |
 | 45 | Echo in a room | general | ❌ noise, hum, clicks and clipping only |
 | 46 | Music stops in the middle of a bar | general | ✅ `studio_music_fit`, `studio_music` |
-| 47 | Text disappears under the buttons of the app | general | ✅ `studio_watch` |
-| 48 | The first and last title are not checked | own limit | ❌ on the roadmap |
+| 47 | Text disappears under the buttons of the app | general | ✅ `studio_watch`, ★ all texts |
+| 48 | The first and last title are not checked | own limit | ★ checked, with the coverage |
 
 ### Money, limits and ownership
 
@@ -130,7 +130,7 @@ you rely on it. A `?` means: not found, not "no". No product in this table excep
 | Remotion, MoviePy | yes | see licence | no | no | no | code |
 | Kinocut | yes | yes | ? | ? | ? | MCP |
 | SynthCut | yes | yes (GPL) | ? | yes | OTIO | MCP |
-| **AI Edit Studio 0.15** | yes | yes (MIT) | yes | one subject, by pointing | OTIO, FCPXML, XML, EDL | MCP, HTTP, CLI |
+| **AI Edit Studio 0.16** | yes | yes (MIT) | yes | one subject, by pointing | OTIO, FCPXML, XML, EDL | MCP, HTTP, CLI |
 
 Where others clearly do more: colour grading with scopes and nodes (Resolve), nested timelines, masks and effects
 (Premiere, Resolve, Final Cut), generated video (Runway), live collaboration (Resolve, Descript), recording (Descript),
@@ -147,11 +147,11 @@ Impact is our judgement from the problems above. Feasible means: with Node and F
 | Track a subject | 15, 24–27 | medium | high | **3, built** |
 | Protect a shot | 16 | high | high | **4, built** |
 | Merge copies | 10, 11 | medium | medium | **5, built** |
-| Check every text, first and last title too | 47, 48 | high | medium | 6, next |
-| Say why each cut was made | 17 | medium | high | 7 |
-| Variants that really differ, with one comparison | 14, 20 | medium | high | 8 |
+| Check every text, first and last title too | 47, 48 | high | medium | **6, built** |
+| Say why each cut was made | 17 | medium | high | **7, built** |
+| Variants that really differ, with one comparison | 14, 20 | medium | high | **8, built** |
 | Search the picture by meaning | 13, 22 | low: needs a local vision model | high | 9 |
-| HUD layout for vertical gameplay | 30 | medium | medium | 10 |
+| HUD layout for vertical gameplay | 30 | medium | medium | **10, built** |
 
 The full list with status is in [ROADMAP.md](ROADMAP.md).
 

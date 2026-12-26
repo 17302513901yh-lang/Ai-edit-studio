@@ -333,6 +333,8 @@ dialog::backdrop{background:#000b;backdrop-filter:blur(3px)}
 .stage-layer.split.left{top:0;left:0;width:50%;height:100%}.stage-layer.split.right{top:0;right:0;width:50%;height:100%}
 .stage-layer.split.top{top:0;left:0;width:100%;height:50%}.stage-layer.split.bottom{bottom:0;left:0;width:100%;height:50%}
 .stage-layer.keyed{border:0;box-shadow:none}
+.stage-insets{position:absolute;inset:0;z-index:2;pointer-events:none}.stage-insets canvas{position:absolute;display:block}
+.versions{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}.versions th,.versions td{padding:4px 6px;text-align:right;border-bottom:1px solid #ffffff14}.versions th:first-child,.versions td:first-child{text-align:left}.versions .best{font-weight:700;color:var(--accent,#e8ff7a)}
 .stage-regions{position:absolute;inset:0;z-index:3;pointer-events:none}
 .stage-regions i{pointer-events:auto;cursor:move;touch-action:none}.stage-regions i b{position:absolute;right:-5px;bottom:-5px;width:12px;height:12px;border-radius:50%;background:#fff;border:1px solid #0009;cursor:nwse-resize}
 .stage-regions i.dragging{border-color:var(--accent,#e8ff7a)}
@@ -384,3 +386,4 @@ button.tiny{padding:2px 6px;font-size:11px;min-height:0}
 .clip.locked{box-shadow:inset 0 0 0 2px #e6c65c}.clip .lock{position:absolute;right:5px;top:3px;font-size:10px;z-index:2;filter:drop-shadow(0 1px 1px #000)}
 .stage-tracks{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:hidden}.stage-tracks i{position:absolute;border:1.5px solid #ffd84d;border-radius:3px;backdrop-filter:blur(9px)}.stage-tracks i.box,.stage-tracks i.none{backdrop-filter:none}.stage-tracks i.none{border-style:dotted}.stage-tracks i.pixelate{backdrop-filter:blur(5px) contrast(1.15)}
 .track-row .warn{color:#ffcf70}.merge-box{border:1px solid var(--edge);border-radius:6px;padding:8px;margin-top:6px}.merge-item{display:grid;gap:4px;margin:8px 0;font-size:12px}
+.why-line{display:block;margin-top:3px}

@@ -60,6 +60,17 @@ function renderAutoReport() {
   const variants = el('div', 'variants');
   (a.variants ?? []).forEach((v, i) => variants.append(el('span', i === 0 ? 'best' : '', `${t(v.label)} · ${v.hook}`)));
   const parts = [head, steps, variants];
+  if (a.comparison?.rows.length > 1) {
+    // The same measurements for every version, the best value of a row in bold. They describe pace and technique, not taste.
+    const table = el('table', 'versions'), { rows, best } = a.comparison, head = el('tr'), body = [];
+    head.append(el('th', '', t('Measured')), ...rows.map(r => el('th', '', t(r.label))));
+    for (const [key, name, show] of [['duration', 'Length', v => `${v.toFixed(1)} s`], ['shots', 'Shots', String], ['averageShot', 'Average shot', v => `${v.toFixed(1)} s`], ['hook', 'Opening', v => `${v}/100`], ['review', 'Review', v => `${v}/100`], ['cutsOnBeat', 'Cuts on the beat', v => `${v} %`], ['cutsInsideWord', 'Shots cut in a word', String]]) {
+      if (rows.every(r => r.measured[key] == null)) continue;
+      const tr = el('tr'); tr.append(el('td', '', t(name)), ...rows.map(r => el('td', best[key]?.includes(r.label) ? 'best' : '', r.measured[key] == null ? '—' : show(r.measured[key])))); body.push(tr);
+    }
+    const same = el('tr'); same.append(el('td', '', t('Same as this edit')), ...rows.map(r => el('td', '', `${Math.round(r.similarity * 100)} %`)));
+    table.append(head, ...body, same); parts.push(table, el('p', 'help', t('Pace and technique, not taste: watch them. In a version, History merges it back into this edit.')));
+  } else if (a.comparison) parts.push(el('p', 'help', t('No version differed enough: this footage leaves no other choice.')));
   if (a.variantProjects?.length) {
     const row = el('div', 'row-actions');
     for (const v of a.variantProjects) { const b = el('button', 'ghost', `${t('Open')} ${t(v.label)}`); b.type = 'button'; b.onclick = () => ctx.openProject(v.projectId); row.append(b); }

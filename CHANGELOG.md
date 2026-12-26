@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.16.0 — evidence: why every shot is there, versions that differ, and a check that skips nothing (71 tools)
+
+- **Why is this shot here?** (button in the Shot tab, `studio_timeline {explain:true}`). For every shot: who made it and in
+  which revision, the rule an automatic edit used to pick it, and what was measured: how it compares with the rest of its
+  recording, and whether the cut falls on a scene change, on the beat or inside a word. What is not known is left out.
+- **Versions that really differ** (auto-edit with `variants:true`). Until now the other versions had another opening only.
+  Now they can have another order, pace or opening, and one that is too much like the edit is not made. All are measured
+  the same way in one table. Take one over by merging it.
+- **On top in 9:16** (option `insets`): show a face cam, map or score again above or below the vertical crop. Point at it
+  with the outline in the monitor. What is hidden in the edit is hidden there too.
+- **`studio_watch` measures everything on screen**: every text, the opening title, the end title and the label (these were
+  skipped), and up to 60 captions (was 6). `watched.coverage` says how much was measured. It also reports texts drawn over
+  each other and an end title that never appears because the edit is too short.
+
+Fixes:
+
+- The *Protect this shot* box showed the state of the previous shot after you selected another one.
+
 ## 0.15.0 — in control: stop, resume, protect, merge, track, and move between editors (71 tools)
 
 - **Stop and resume** (`studio_queue {action:"stop"|"resume"}`, buttons in the editor). A running analysis or render ends

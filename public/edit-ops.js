@@ -692,6 +692,22 @@ export function framingMap(srcAspect, outAspect, { cover = false, zoom = 1, focu
   return { kx: sw / A, bx: -x0 / A, ky: sh, by: -y0 };
 }
 
+export const INSET_POSITIONS = Object.freeze(['top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right']);
+/**
+ * Where an inset (a part of the source shown a second time in an upright frame: a face cam, a map, a score) sits in
+ * a frame of width × height, in fractions. `size` is its width; the full width has no margin, and an inset never
+ * takes more than half the height.
+ */
+export function insetBox(inset, srcAspect, width, height) {
+  const shape = (inset.w * (srcAspect > 0 ? srcAspect : 16 / 9)) / inset.h;
+  let w = inset.size * width, h = w / shape;
+  if (h > height * 0.5) { h = height * 0.5; w = h * shape; }
+  const even = v => Math.max(2, Math.round(v / 2) * 2); w = Math.min(even(w), width); h = even(h);
+  const m = w > width * 0.97 ? 0 : Math.round(width * 0.02) * 2, [py, px] = inset.position.split('-');
+  const x = px === 'left' ? m : px === 'right' ? width - w - m : Math.round((width - w) / 4) * 2, y = py === 'top' ? m : height - h - m;
+  return { x: x / width, y: y / height, w: w / width, h: h / height };
+}
+
 /** A track or path [[t, a, b, …]…] at time t: straight lines between keys, held before the first and after the last. */
 export function interpolateKeys(keys, t) {
   if (t <= keys[0][0]) return [t, ...keys[0].slice(1)];

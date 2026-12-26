@@ -1,6 +1,6 @@
 // Director 0.7 editor features: clip finder, sound & motion (J/L cuts, punch-ins, speed ramps,
 // freeze frames), layers (B-roll / picture-in-picture), voice & loudness, render QC, queue and recipes.
-import { trackRegion } from './control.js';
+import { trackRegion, insetFromRegion } from './control.js';
 import { t } from './i18n.js';
 import { formatTime, OVERLAY_MODES, OVERLAY_POSITIONS, SPLIT_SIDES, totalDuration } from './edit-ops.js';
 
@@ -148,8 +148,8 @@ function renderRegions() {
     const remove = el('button', 'ghost danger', '×'); remove.type = 'button'; remove.title = t('Show this area again');
     remove.onclick = () => setRegions(rows.filter((r, k) => k !== index), t('Hidden area removed'));
     const when = el('div', 'when'); when.append(seconds('From (s)', 'start', 0), seconds('To (s)', 'end', total), modeLabel, remove);
-    const follow = el('div', 'row-actions'), go = (text, use, title) => { const b = el('button', 'ghost', t(text)); b.type = 'button'; b.title = t(title); b.disabled = ctx.busy(); b.onclick = () => trackRegion(index, use); return b; };
-    follow.append(go('◎ Follow it', g.mode ?? 'blur', 'The area moves along with what is under the outline at the playhead'), go('◎ Keep it in the 9:16 frame', 'follow', 'The vertical crop glides along with what is under the outline; nothing is hidden'));
+    const follow = el('div', 'row-actions'), go = (text, use, title) => { const b = el('button', 'ghost', t(text)); b.type = 'button'; b.title = t(title); b.disabled = ctx.busy(); b.onclick = () => (use === 'inset' ? insetFromRegion(index) : trackRegion(index, use)); return b; };
+    follow.append(go('◎ Follow it', g.mode ?? 'blur', 'The area moves along with what is under the outline at the playhead'), go('▣ On top in 9:16', 'inset', 'Vertical and 4:5 renders show the part under the outline again, on top of the crop'), go('◎ Keep it in the 9:16 frame', 'follow', 'The vertical crop glides along with what is under the outline; nothing is hidden'));
     box.append(head, place, when, follow);
     return box;
   }));
