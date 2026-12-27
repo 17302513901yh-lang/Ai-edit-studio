@@ -17,6 +17,9 @@ finding is a measurement with a time, and every fix is a list of ordinary `studi
 | `TEXT_OVER_CAPTIONS` | A text and the captions are on screen at the same time in the same place | As above |
 | `TEXT_OVER_TEXT` | A text and the opening title, end title or label are in the same place at the same time | Another position for the text |
 | `TEXT_NOT_SHOWN` | An end title in an edit under 3 seconds: it never appears | None: remove it or make the edit longer |
+| `COLOR_JUMP` | The same view on both sides of a hard cut, with another brightness or tint | `studio_color_match` |
+| `SAME_VIEW_CUT` | Both sides of a cut show almost the same view: the picture hops | The second shot a little closer (creative) |
+| `DIRECTION_CHANGE` | The whole picture moves to one side before the cut and to the other side after it | None: often intended |
 | `TEXT_OUT_OF_FRAME` | The letters run to the edge of the picture | The lower-third style when that fits |
 | `TEXT_TOO_BRIEF` | Less time on screen than the text needs (about 20 characters per second) | A later end time |
 | `CAPTIONS_LOW_CONTRAST`, `CAPTIONS_IN_UI_ZONE`, `CAPTIONS_OUT_OF_FRAME` | The same for captions, on a sample of up to six cues and the longest line; static captions through drawtext, animated ones through libass | `captionStyle:"box"`, another `captionPosition` |

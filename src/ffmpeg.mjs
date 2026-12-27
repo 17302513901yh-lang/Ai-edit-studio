@@ -90,7 +90,45 @@ function rethrowProbeFailure(error, file) {
   throw error;
 }
 
-export async function inspectFfmpeg({ smokeTest = true, tools = findFfmpegTools() } = {}) {
+/**
+ * H.264 encoders. NVENC is used by itself when it works. The other hardware encoders are only used when they are asked
+ * for (AI_EDIT_STUDIO_ENCODER=amf|qsv|videotoolbox): they are fast, but need more bits than libx264 for the same picture.
+ */
+export const HARDWARE_ENCODERS = Object.freeze({
+  nvenc: { codec: 'h264_nvenc', name: 'NVIDIA NVENC' }, amf: { codec: 'h264_amf', name: 'AMD AMF' },
+  qsv: { codec: 'h264_qsv', name: 'Intel Quick Sync' }, videotoolbox: { codec: 'h264_videotoolbox', name: 'Apple VideoToolbox' },
+});
+/** Encoder options for one render: by quality, or with kbps by size. */
+export function encoderOptions(id, { preview = false, kbps = null } = {}) {
+  const bits = kbps ? ['-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`] : null;
+  if (id === 'nvenc') return bits ? ['-c:v', 'h264_nvenc', '-preset', 'p5', ...bits, '-profile:v', 'high'] : [
+    '-c:v', 'h264_nvenc', '-preset', preview ? 'p4' : 'p7', '-tune', 'hq', '-rc', 'vbr', '-cq', preview ? '24' : '18', '-b:v', preview ? '8M' : '30M',
+    '-maxrate', preview ? '16M' : '48M', '-bufsize', preview ? '32M' : '96M', '-spatial-aq', '1', '-temporal-aq', '1', '-profile:v', 'high'];
+  if (id === 'amf') return ['-c:v', 'h264_amf', '-usage', 'transcoding', '-quality', preview ? 'speed' : 'quality', ...(bits ?? ['-rc', 'cqp', '-qp_i', preview ? '24' : '18', '-qp_p', preview ? '26' : '20']), '-profile:v', 'high'];
+  if (id === 'qsv') return ['-c:v', 'h264_qsv', '-preset', preview ? 'veryfast' : 'slower', ...(bits ?? ['-global_quality', preview ? '25' : '19']), '-profile:v', 'high'];
+  if (id === 'videotoolbox') return ['-c:v', 'h264_videotoolbox', ...(bits ?? ['-q:v', preview ? '55' : '70']), '-profile:v', 'high'];
+  return bits ? ['-c:v', 'libx264', '-preset', 'fast', ...bits, '-profile:v', 'high'] : ['-c:v', 'libx264', '-preset', preview ? 'veryfast' : 'slow', '-crf', preview ? '24' : '18', '-profile:v', 'high'];
+}
+/** A few real frames with the options of a real render: being in the list of FFmpeg says nothing about the computer. */
+export async function tryEncoder(id, tools = findFfmpegTools()) {
+  try {
+    await runProcess(tools.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=60:d=0.2', '-frames:v', '10', ...encoderOptions(id), '-pix_fmt', 'yuv420p', '-f', 'null', '-'], { timeoutMs: 20_000 });
+    return null;
+  } catch (error) { return error.message; }
+}
+/** The encoder the person chose with AI_EDIT_STUDIO_ENCODER: auto (default), software, nvenc, amf, qsv or videotoolbox. */
+export function encoderChoice(env = process.env) {
+  const v = String(env.AI_EDIT_STUDIO_ENCODER ?? '').trim().toLowerCase();
+  return v === 'software' || HARDWARE_ENCODERS[v] ? v : 'auto';
+}
+/** Every hardware encoder this FFmpeg lists, tried on this computer: [{id, name, works, error?}]. */
+export async function hardwareEncoders(tools = findFfmpegTools()) {
+  const listed = await runProcess(tools.ffmpeg, ['-hide_banner', '-encoders'], { timeoutMs: 30_000, maxOutputBytes: 8 * 1024 * 1024 }), rows = [];
+  for (const [id, { codec, name }] of Object.entries(HARDWARE_ENCODERS)) if (`${listed.stdout}${listed.stderr}`.includes(` ${codec} `)) { const error = await tryEncoder(id, tools); rows.push({ id, name, works: !error, ...(error ? { error: firstLine(error) } : {}) }); }
+  return rows;
+}
+
+export async function inspectFfmpeg({ smokeTest = true, tools = findFfmpegTools(), choice = encoderChoice() } = {}) {
   const inspectOptions = { timeoutMs: 30_000, maxOutputBytes: 8 * 1024 * 1024 };
   const [version, probeVersion, encoders, devices, filters] = await Promise.all([
     runProcess(tools.ffmpeg, ['-hide_banner', '-version'], inspectOptions),
@@ -134,8 +172,16 @@ export async function inspectFfmpeg({ smokeTest = true, tools = findFfmpegTools(
     }
   }
 
+  // Which encoder a render uses, and why it is not the one that was asked for.
+  let encoder = nvencReady && (choice === 'auto' || choice === 'nvenc') ? 'nvenc' : 'libx264', encoderNote = null;
+  if (smokeTest && HARDWARE_ENCODERS[choice] && choice !== 'nvenc') {
+    const { codec, name } = HARDWARE_ENCODERS[choice], error = new RegExp(`\\b${codec}\\b`).test(allEncoders) ? await tryEncoder(choice, tools) : `this FFmpeg has no ${codec}`;
+    if (error) encoderNote = `${name} was chosen but does not work here; software encoder used. ${firstLine(error)}`; else encoder = choice;
+  }
+
   return {
     tools,
+    encoder, encoderNote,
     version: firstLine(version.stdout || version.stderr),
     probeVersion: firstLine(probeVersion.stdout || probeVersion.stderr),
     capabilities: { ...capabilities, nvencReady },

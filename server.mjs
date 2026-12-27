@@ -4,11 +4,11 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { captureManager, listWindowProcesses } from './src/capture.mjs';
-import { inspectFfmpeg } from './src/ffmpeg.mjs';
+import { inspectFfmpeg, hardwareEncoders } from './src/ffmpeg.mjs';
 import { jobManager } from './src/jobs.mjs';
 import { DATA_ROOT, PROJECT_ROOT, StudioError, ensureDataRoot } from './src/paths.mjs';
 import { listProjects, createProject, getProject, projectView, saveProject, analyzeProject, replanProject, exportProject, importFile, serveMedia, silenceProposal, previewFrame,
-  editProject, revisionState, listHistory, diffRevisions, restoreRevision, insightsProject, reviewProject, timelineProject, storyboard, musicBeats, duplicateProject,
+  editProject, editingMemory, revisionState, listHistory, diffRevisions, restoreRevision, insightsProject, reviewProject, timelineProject, storyboard, musicBeats, duplicateProject,
   listStyles, saveStyle, applyStyle, importCaptionsFile,
   autoEditProject, transcribeProject, importTranscript, readTranscript, textEditProject, reframeProject, publishPack, publishFile, listBrands, saveBrand, applyBrand, speechInfo,
   studioEvents, listQueue, importTimeline, cancelQueued, mergeProject, stopJob, resumeJob, waitProject, findClipsProject, qcExport, freezeFrame,
@@ -156,6 +156,7 @@ async function doctor() {
       status: info.capabilities.nvencReady ? 'ready' : 'software fallback',
       message: info.nvencError,
     },
+    encoder: { ok: true, status: info.encoder, message: info.encoderNote, hardware: await hardwareEncoders(info.tools) },
     windowCapture: {
       ok: info.capabilities.gdigrab,
       status: info.capabilities.gdigrab ? 'ready' : 'missing',
@@ -212,6 +213,7 @@ async function routeApi(request, response, url) {
     return json(response, 200, { ok: true, node: process.execPath, mcp: path.join(PROJECT_ROOT, 'mcp.mjs'), cli: path.join(PROJECT_ROOT, 'cli.mjs'),
       port: Number(process.env.GAME_TRAILER_STUDIO_PORT || DEFAULT_PORT), version: VERSION });
   }
+  if (pathname === '/api/studio/memory' && (method === 'GET' || method === 'POST')) return json(response, 200, { ok: true, memory: await editingMemory(method === 'POST' ? await readJsonBody(request) : {}) });
   if (pathname === '/api/studio/styles') {
     if (method === 'GET') return json(response, 200, { ok: true, styles: await listStyles() });
     if (method === 'POST') return json(response, 201, { ok: true, style: await saveStyle(await readJsonBody(request)) });

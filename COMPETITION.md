@@ -11,7 +11,7 @@ No other editor was installed or timed for it.
 - **own test** means it was found by testing this studio.
 - Reviews show that a problem exists. They do not show how often it happens. Vendor blogs have something to sell.
 
-**Status:** ✅ the studio handles it · 🟡 partly · ❌ not yet · ★ new in 0.15 or 0.16
+**Status:** ✅ the studio handles it · 🟡 partly · ❌ not yet · ★ new since 0.15
 
 ## 58 concrete problems
 
@@ -37,7 +37,7 @@ No other editor was installed or timed for it.
 | --- | --- | --- | --- |
 | 12 | Clips stop in the middle of a sentence | OpusClip (G2, reviews) | ✅ sentence-aligned clips; `studio_watch` reports what is left |
 | 13 | Automatic clips miss the strong moment or its context | OpusClip [5] | 🟡 ranked on words, sound and motion, not on meaning |
-| 14 | A good part of the generated clips is thrown away | OpusClip (reviews: 20–40%) | 🟡 the ranking gives reasons; nothing is learned from rejects |
+| 14 | A good part of the generated clips is thrown away | OpusClip (reviews: 20–40%) | 🟡 the ranking gives reasons; ★ an optional memory of what you keep |
 | 15 | Reframing follows the wrong person | OpusClip (G2) | ★ point at the subject once with `studio_track_subject` |
 | 16 | The automatic edit destroys a part that was right | general, own test | ★ protected shots |
 | 17 | It is unclear why the AI made a choice | general | ★ per shot: who made it, the rule and the measurements |
@@ -58,7 +58,7 @@ No other editor was installed or timed for it.
 | 27 | A thumbnail shows what the video hides | own test | ✅ since 0.14.1, ★ also for moving areas |
 | 28 | A hidden area sits elsewhere in the vertical version | own test | ✅ since 0.14.1 |
 | 29 | Footage must be uploaded to a company | CapCut terms (press), cloud editors | ✅ everything local |
-| 30 | The game HUD falls outside the vertical crop | general | ★ show it again on top of the crop; you point at it once |
+| 30 | The game HUD falls outside the vertical crop | general | ★ found by itself, shown again on top of the crop |
 
 ### Moving a project to another editor
 
@@ -83,7 +83,7 @@ No other editor was installed or timed for it.
 | 42 | Cutting without re-encoding is not frame exact | LosslessCut [16][17] | ✅ frame exact, because it encodes; ❌ no lossless mode |
 | 43 | Sound drifts away from the picture | Descript (reviews) | ✅ measured: 0.23 ms over the edit |
 | 44 | Shots differ in loudness | general | ✅ `studio_audio_repair`, loudness target |
-| 45 | Echo in a room | general | ❌ noise, hum, clicks and clipping only |
+| 45 | Echo in a room | general | ★ `studio_audio_repair {echo}` |
 | 46 | Music stops in the middle of a bar | general | ✅ `studio_music_fit`, `studio_music` |
 | 47 | Text disappears under the buttons of the app | general | ✅ `studio_watch`, ★ all texts |
 | 48 | The first and last title are not checked | own limit | ★ checked, with the coverage |
@@ -130,7 +130,7 @@ you rely on it. A `?` means: not found, not "no". No product in this table excep
 | Remotion, MoviePy | yes | see licence | no | no | no | code |
 | Kinocut | yes | yes | ? | ? | ? | MCP |
 | SynthCut | yes | yes (GPL) | ? | yes | OTIO | MCP |
-| **AI Edit Studio 0.16** | yes | yes (MIT) | yes | one subject, by pointing | OTIO, FCPXML, XML, EDL | MCP, HTTP, CLI |
+| **AI Edit Studio 0.17** | yes | yes (MIT) | yes | one subject, by pointing | OTIO, FCPXML, XML, EDL | MCP, HTTP, CLI |
 
 Where others clearly do more: colour grading with scopes and nodes (Resolve), nested timelines, masks and effects
 (Premiere, Resolve, Final Cut), generated video (Runway), live collaboration (Resolve, Descript), recording (Descript),

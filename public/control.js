@@ -98,7 +98,17 @@ export function insetFromRegion(index) {
   ctx.edit([{ op: 'set_options', options: { insets: [...insets, { x: r3(x0), y: r3(y0), w: r3(x1 - x0), h: r3(y1 - y0), position: insets.length ? 'bottom' : 'top', size: 1 }], regions: (state.options.regions ?? []).filter((_, k) => k !== index) } }], t('On top in 9:16'));
   ctx.toast(t('Choose 9:16 above the monitor to see it.'));
 }
+async function findHud() {
+  if (ctx.busy() || !(await ctx.save({ quiet: true }))) return;
+  const b = $('hud-find'); b.disabled = true; b.textContent = t('Looking…');
+  try {
+    const r = await ctx.api(ctx.endpoint('reframe'), 'POST', { revision: ctx.state.project.revision, hud: 'apply' });
+    if (r.applied) { ctx.acceptProject(r.project); ctx.renderAll(); ctx.toast(t('{n} part(s) put on top in 9:16. Remove what you do not want.', { n: r.applied })); } else ctx.toast(t('Nothing stands still outside the 9:16 crop. Put an outline on it yourself.'));
+  } catch (e) { if (e.code === 'REVISION_CONFLICT') ctx.conflict(); else ctx.toast(e.message); }
+  finally { b.textContent = t('▣ Find face cam, map or score'); renderControl(); }
+}
 function renderInsets() {
+  if ($('hud-find')) $('hud-find').disabled = ctx.busy() || !ctx.state.clips.length;
   const root = $('inset-list'); if (!root) return;
   const rows = ctx.state.options.insets ?? [], set = (next, label) => ctx.edit([{ op: 'set_options', options: { insets: next } }], label);
   root.replaceChildren(...rows.map((g, index) => {
@@ -204,7 +214,7 @@ export function onTabControl(tab) { if (tab === 'history') loadCopies(); }
 export function initControl(context) {
   ctx = context;
   $('job-stop').onclick = stopJob; $('job-resume').onclick = resumeJob;
-  $('shot-locked').onchange = toggleLock; $('shot-why').onclick = why;
+  $('shot-locked').onchange = toggleLock; $('shot-why').onclick = why; $('hud-find').onclick = findHud;
   $('copy-make').onclick = makeCopy;
   for (const id of ['welcome-timeline', 'create-timeline']) $(id).onclick = () => { $('create-dialog').close(); $('timeline-message').textContent = ''; $('timeline-dialog').showModal(); };
   $('timeline-form').onsubmit = openTimeline;

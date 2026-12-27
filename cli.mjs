@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { agentTools, runStudioCommand, studioHelp } from './src/agent-tools.mjs';
 import { isMainModule } from './src/main-module.mjs';
-import { inspectFfmpeg } from './src/ffmpeg.mjs';
+import { inspectFfmpeg, hardwareEncoders } from './src/ffmpeg.mjs';
 import { DATA_ROOT, PROJECT_ROOT, StudioError, ensureDataRoot, safeResolveWithin } from './src/paths.mjs';
 
 const DEFAULT_PORT = 32146;
@@ -331,7 +331,7 @@ async function main() {
     const info = await inspectFfmpeg({ smokeTest: true });
     const storage = await ensureDataRoot(2 * 1024 ** 3);
     const { speechStatus } = await import('./src/transcribe.mjs');
-    return print({ ok: info.capabilities.nvencReady || info.capabilities.libx264, ...info, storage, speech: await speechStatus().catch(e => ({ ready: false, error: e.message })) }, jsonMode);
+    return print({ ok: info.capabilities.nvencReady || info.capabilities.libx264, ...info, hardwareEncoders: await hardwareEncoders(info.tools), storage, speech: await speechStatus().catch(e => ({ ready: false, error: e.message })) }, jsonMode);
   }
   checkSetupFlags(command, flags);
   if (command === 'install' || command === 'uninstall') {

@@ -8,7 +8,7 @@ import { DATA_ROOT, StudioError, ensureDataRoot, safeResolveWithin, writeJsonAto
 import { analyzeFiles } from './analyze.mjs';
 import { probeMedia, probeAudio, probeStill, findFfmpegTools, pictureSeek } from './ffmpeg.mjs';
 import { renderTrailer, renderStems, ensureSfxLibrary, filterPath, PREVIEW_SIZES, audioWindows } from './render.mjs';
-import { quietRanges, BUILTIN_LUTS, cubeText, validateCube, autoTarget, colorCorrection, averageStats, musicFitPlan, SFX, autoSfx, normalizeSfx, audioRepairAdvice, normalizeAudioRepair, levelMatch, emphasisTimes, autoBrollPlan } from './polish.mjs';
+import { quietRanges, BUILTIN_LUTS, cubeText, validateCube, autoTarget, colorCorrection, averageStats, musicFitPlan, SFX, autoSfx, normalizeSfx, audioRepairAdvice, echoAdvice, normalizeAudioRepair, levelMatch, emphasisTimes, autoBrollPlan } from './polish.mjs';
 import { runProcess, runInJob, jobSignal } from './process.mjs';
 import { proposeSilenceCuts } from './silence.mjs';
 import { normalizeOptions, validateClips, proposeEdit, EXPORT_PRESETS, DEFAULT_EXPORT_FORMATS, MAX_EXPORT_FORMATS, validateCaptionSources, validateOverlaySources, previewShape } from './editing.mjs';
@@ -16,6 +16,10 @@ import { applyOperations, brokenProtection, protectionError, coreClips, diffEdit
 import { analyzeMusicFile, timelineBeats } from './beats.mjs';
 import { reviewEdit, describeTimeline, curvesFor, highlights as findHighlights, hookScore } from '../public/insights.js';
 import { templateOptions } from './templates.mjs';
+import { emptyTaste, normalizeTaste, startOf, addNote, learned, learnedEverywhere, forget, TASTE_KEYS } from './taste.mjs';
+import { framesAroundCuts, continuityIssues } from './continuity.mjs';
+import { findHud, insetsFor } from './hud.mjs';
+import { measureRoom, writeDry, DRY_VERSION } from './dereverb.mjs';
 import { explainClips, originOf } from './explain.mjs';
 import { parseTimeline, buildFromTimeline, framesOfTimecode, mediaKey, pathOfUrl } from './timeline-import.mjs';
 import { mergeEdits } from './merge.mjs';
@@ -425,7 +429,7 @@ export async function exportProject(id, request = {}, resumedFrom) {
   }
   if (request.previewFormat !== undefined && !Object.hasOwn(PREVIEW_SIZES, request.previewFormat)) throw new StudioError('INVALID_EXPORT', `previewFormat: ${Object.keys(PREVIEW_SIZES).join(', ')}.`);
   if (request.queue === true && (busy || queue.length)) return enqueue('export', project, request);
-  return operation(id, preview ? 'previewing' : 'rendering', current => renderFormats(current, formats, preview, request.previewFormat), request.revision,
+  return operation(id, preview ? 'previewing' : 'rendering', async current => { await renderFormats(current, formats, preview, request.previewFormat); if (!preview) await noteTaste(current); }, request.revision,
     { kind: 'export', request: { formats, preview, previewFormat: request.previewFormat }, resumedFrom });
 }
 
@@ -437,11 +441,12 @@ async function renderFormats(current, formats, preview, previewFormat = 'landsca
   let plan = override?.plan ?? validateClips(current.plan.clips, current.sources);
   const options = override?.options ?? current.options;
   plan = await withStabilization(current, plan);
+  const echo = await withoutEcho(current, plan, options); plan = echo.plan;
   // Each shot knows the shape of its source: redaction regions are mapped through the framing of every format.
   plan = { ...plan, clips: plan.clips.map(c => ({ ...c, sourceAspect: sourceAspect(current.sources[c.sourceIndex]) })) };
   await ensureDataRoot(3 * 1024 ** 3);
   const results = [];
-  current.warnings = [...current.sources.flatMap(s => s.featureWarnings ?? []), ...(current.plan.warnings ?? [])];
+  current.warnings = [...current.sources.flatMap(s => s.featureWarnings ?? []), ...(current.plan.warnings ?? []), ...echo.warnings];
   const brand = current.options.brand ? await readBrandSnapshot(current.options.brand) : null;
   for (let i = 0; i < formats.length; i++) {
     const format = formats[i];
@@ -790,6 +795,7 @@ export async function mergeProject(id, request = {}) {
     // From now on this version is the common starting point, in both directions.
     copy.branchOf = { ...copy.branchOf, revision: parent.revision, base: copy === other ? { project: 'copy', revision: copy.revision } : { project: 'parent', revision: parent.revision } };
     await persist(copy);
+    const picked = project.autoEdit?.variantProjects?.find(v => v.projectId === other.id); if (picked && request.prefer === 'theirs') await noteTaste(project, picked.label);
     return { ...edit, ...report, merged: true, undo: { tool: 'studio_restore', arguments: { projectId: id, revision: project.revision, toRevision: request.revision ?? project.revision - 1 } } };
   } catch (e) { project.sources = before; for (const f of extra) await fs.rm(f, { force: true }).catch(() => {}); throw e; }
 }
@@ -985,6 +991,31 @@ export { filmstripFile };
 const STYLE_KEYS = ['look', 'lookStrength', 'exposure', 'fadeIn', 'fadeOut', 'duckMusic', 'reduceRumble', 'sourceChannel', 'gameGain', 'musicGain',
   'label', 'endTitle', 'logo', 'captionStyle', 'captionPosition', 'masterFormat', 'exportVertical', 'exportShare', 'exportSquare', 'exportPortrait', 'style', 'duration', 'finaleSeconds'];
 const styleSlug = name => String(name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+// ---------------------------------------------------------------- editing memory (taste.mjs): off until it is turned on
+const tasteFile = () => path.join(ROOT, 'editing-memory.json');
+const readTaste = async () => normalizeTaste(await readJson(tasteFile()).catch(() => null));
+const averageShot = clips => clips.reduce((s, c) => s + (c.end - c.start) / (c.speed || 1), 0) / Math.max(1, clips.length);
+async function writeTaste(taste) { await fs.mkdir(ROOT, { recursive: true }); await writeJsonAtomic(tasteFile(), taste); }
+/** A finished render of an edit that began as an auto-edit says what the person kept. A failure here never fails a render. */
+async function noteTaste(project, version = null) {
+  try {
+    const start = project.autoEdit?.startedFrom; if (!start || !project.plan) return;
+    const taste = await readTaste(); if (!taste.enabled) return;
+    await writeTaste(addNote(taste, { project: project.id, start, options: project.options, averageShot: averageShot(project.plan.clips), version }));
+  } catch { /* the edit matters more than the note */ }
+}
+export async function editingMemory(request = {}) {
+  let taste = await readTaste();
+  if (request.set !== undefined) {
+    if (!['on', 'off', 'clear'].includes(request.set)) throw new StudioError('INVALID_ARGUMENTS', 'set: on, off or clear.');
+    if (request.set === 'clear') { taste = { ...emptyTaste(), enabled: taste.enabled }; await writeTaste(taste); } else { taste = { ...taste, enabled: request.set === 'on' }; await writeTaste(taste); }
+  }
+  if (request.forget !== undefined) { const next = forget(taste, request.forget); if (!next) throw new StudioError('INVALID_ARGUMENTS', `forget: pace, version, ${TASTE_KEYS.join(', ')} (or platform:key).`); taste = next; await writeTaste(taste); }
+  const versions = {}; for (const n of taste.notes) if (n.version) versions[n.version] = (versions[n.version] ?? 0) + 1;
+  return { enabled: taste.enabled, edits: taste.notes.length, learned: learnedEverywhere(taste), versionsChosen: versions, file: tasteFile(),
+    note: taste.enabled ? 'A preference needs three finished edits that mostly agree. Auto-edit then starts from it and says so in its steps; what you ask for in a call always wins.' : 'Off: nothing is stored or used. {set:"on"} starts it; it stays on this computer.' };
+}
+
 const stylesRoot = () => path.join(ROOT, 'styles');
 export async function listStyles() {
   await fs.mkdir(stylesRoot(), { recursive: true });
@@ -1282,6 +1313,27 @@ async function computeReframe(project, { aspect = '9:16', clips: refs = 'all', f
   }
   return results;
 }
+/**
+ * Parts of the footage that stand still over a moving picture (map, score, face cam). hud:"find" only tells where they
+ * are; hud:"apply" puts the ones an upright crop loses on top of it (options.insets).
+ */
+async function hudProject(project, request) {
+  if (!['find', 'apply'].includes(request.hud)) throw new StudioError('INVALID_ARGUMENTS', 'hud: "find" or "apply".');
+  if (!project.plan) throw new StudioError('PLAN_REQUIRED', 'Create an edit first.');
+  const used = new Map(), sources = [];
+  for (const c of project.plan.clips) if (!project.sources[c.sourceIndex]?.still) { const u = used.get(c.sourceIndex); used.set(c.sourceIndex, u ? [Math.min(u[0], c.start), Math.max(u[1], c.end), u[2] + c.end - c.start] : [c.start, c.end, c.end - c.start]); }
+  for (const [sourceIndex, [from, to]] of [...used].sort((a, b) => b[1][2] - a[1][2]).slice(0, 3)) {
+    const s = project.sources[sourceIndex], wide = to - from < 20 ? [Math.max(0, to - 20), Math.min(s.duration, from + 20)] : [from, to]; // a few seconds look still by themselves
+    const found = await findHud(s.file, { from: wide[0], to: wide[1] });
+    sources.push({ sourceIndex, name: s.name, ...found, insets: insetsFor(found.parts, sourceAspect(s), { aspect: ASPECTS[request.aspect ?? '9:16'] }) });
+  }
+  const note = 'Measured: edges that keep their place while the picture moves. It does not know what a part is, so look at it (studio_frame {sourceIndex, time}) before you keep it. still above 0.6 = the camera itself stands still and nothing is reported.';
+  if (request.hud === 'find') return { sources, current: project.options.insets ?? [], note };
+  const several = sources.length > 1, insets = sources.flatMap(s => s.insets.map(i => ({ ...i, ...(several ? { sourceIndex: s.sourceIndex } : {}) }))).slice(0, 3);
+  if (!insets.length) return { sources, applied: 0, note: 'No part of the picture stands still outside the upright crop, so there is nothing to put on top.' };
+  const edit = await editProject(project.id, { revision: request.revision, author: request.author, dryRun: request.dryRun, summary: `On top in 9:16: ${insets.length} part(s) that stand still`, operations: [{ op: 'set_options', options: { insets } }] });
+  return { ...edit, sources, applied: insets.length, insets, note };
+}
 export async function reframeProject(id, request = {}) {
   if (busy) throw new StudioError('ENGINE_BUSY', 'An analysis or render is running. Reframe after it has finished.');
   const project = await getProject(id);
@@ -1289,6 +1341,7 @@ export async function reframeProject(id, request = {}) {
   if (active.has(project.status)) throw new StudioError('PROJECT_BUSY', 'Wait until this production has finished.');
   if (request.revision !== project.revision) throw new StudioError('REVISION_CONFLICT', 'Project changed elsewhere. Fetch the current revision.');
   await validateSourceState(project);
+  if (request.hud !== undefined) return hudProject(project, request);
   const results = await computeReframe(project, request);
   const operations = reframeOperations(results);
   const summary = { aspect: request.aspect ?? '9:16', reframed: operations.length, panning: results.filter(r => r.focus?.pan).length, skipped: results.filter(r => r.skipped).length,
@@ -1320,7 +1373,9 @@ export async function autoEditProject(id, request = {}) {
     project.message = 'Auto-edit: choosing the best moments…'; project.progress = 60;
     const transcripts = await loadTranscripts(project);
     let built;
-    const goal = { platform: request.platform ?? 'shorts', duration: request.duration, pace: request.pace, keep: request.keep, hook: request.hook, hookText: request.hookText,
+    const taste = await readTaste(), known = taste.enabled ? learned(taste, request.platform ?? 'shorts').filter(x => x.key !== 'pace' || !request.pace) : [], paceScale = known.find(x => x.key === 'pace')?.value ?? 1;
+    if (known.length) steps.push(`from your editing memory: ${known.map(x => `${x.key === 'pace' ? x.meaning : `${x.key} ${x.value}`} (${x.times} of ${x.of} edits)`).join(', ')}`);
+    const goal = { paceScale, preferred: Object.fromEntries(known.filter(x => x.key !== 'pace').map(x => [x.key, x.value])), platform: request.platform ?? 'shorts', duration: request.duration, pace: request.pace, keep: request.keep, hook: request.hook, hookText: request.hookText,
       title: request.title, cta: request.cta, label: request.label, transitions: request.transitions, beatSync: request.beatSync };
     try {
       built = buildAutoEdit({ sources: project.sources, options: project.options, beats, transcripts, goal });
@@ -1373,7 +1428,9 @@ export async function autoEditProject(id, request = {}) {
       }
       comparison = { rows, best: bestPer(rows), note: rows.length > 1 ? 'Measurements of pace and technique, not of taste: watch the versions (studio_compare puts two side by side). Take one over with studio_merge_edits {projectId, from:<version>, prefer:"theirs"}.' : 'No version differed enough from this edit (the footage leaves no other choice).' };
     }
-    project.autoEdit = { ...built.report, steps: [...steps, ...built.report.steps], variants: built.variants.map(v => ({ label: v.label, hook: v.hook, moment: v.moment })), variantProjects, ...(comparison ? { comparison } : {}), revision: project.revision, at: new Date().toISOString() };
+    const brandKeys = request.brand ? Object.keys(brandOptions(await getBrand(request.brand))) : [];
+    const startedFrom = startOf({ platform: request.platform ?? 'shorts', options: project.options, averageShot: averageShot(project.plan.clips), paceScale, fixed: brandKeys });
+    project.autoEdit = { ...built.report, startedFrom, steps: [...steps, ...built.report.steps], variants: built.variants.map(v => ({ label: v.label, hook: v.hook, moment: v.moment })), variantProjects, ...(comparison ? { comparison } : {}), revision: project.revision, at: new Date().toISOString() };
     await persist(project);
     if (request.render || request.preview) {
       project.status = request.preview ? 'previewing' : 'rendering';
@@ -2139,6 +2196,40 @@ async function measureShake(project, clip, caps) {
   } catch (e) { await fs.rm(path.join(dir, name), { force: true }).catch(() => {}); throw new StudioError('STABILIZE_FAILED', `Shake analysis failed: ${e.message}`, { cause: e }); }
   return file;
 }
+/** The room of a recording (reverberation time), measured once per file. */
+async function roomOf(source) {
+  const st = await fs.stat(source.file), key = `${DRY_VERSION}|${st.size}|${st.mtimeMs}`;
+  if (source.room?.key !== key) source.room = { key, ...(await measureRoom(source.file)) };
+  return source.room;
+}
+/**
+ * Echo reduction (audioRepair.echo): shots play a cleaned copy of their recording's sound, kept in the project folder.
+ * Recordings over half an hour are cleaned only from the first to the last second the edit uses.
+ */
+async function withoutEcho(project, plan, options) {
+  const strength = options.audioRepair?.echo ?? 0, warnings = [];
+  if (!(strength > 0)) return { plan, warnings };
+  const windows = audioWindows(plan.clips), used = new Map();
+  plan.clips.forEach((c, i) => { const s = project.sources[c.sourceIndex]; if (!c.hasAudio || s?.still) return; const u = used.get(c.sourceIndex) ?? [Infinity, 0]; used.set(c.sourceIndex, [Math.min(u[0], windows[i].aStart), Math.max(u[1], windows[i].aEnd)]); });
+  const dir = path.join(folder(project.id), 'dry'), dry = new Map();
+  for (const [index, range] of used) {
+    const source = project.sources[index], room = await roomOf(source);
+    if (room.t60 === null) { warnings.push(`Echo in ${source.name} was left as it is: too few words or sounds stop clearly enough to measure the room.`); continue; }
+    if (room.t60 < 0.25) continue; // nothing to take out
+    const part = source.duration > 1800, start = part ? Math.max(0, Math.floor(range[0]) - 2) : 0, seconds = part ? Math.ceil(range[1]) + 2 - start : null;
+    const name = `source-${index}-${createHash('sha1').update(JSON.stringify([source.file, room.key, room.t60, strength, start, seconds])).digest('hex').slice(0, 12)}.wav`, out = path.join(dir, name);
+    if (!fsSync.existsSync(out)) {
+      project.message = `Taking the echo out of ${source.name}…`; await fs.mkdir(dir, { recursive: true });
+      const partial = path.join(dir, `${name}.${randomUUID()}.partial`);
+      try { await writeDry(source.file, partial, { t60: room.t60, strength, start, seconds, duration: seconds ?? source.duration, onProgress: p => { project.progress = Math.round(20 * p); } }); await fs.rename(partial, out); }
+      catch (e) { await fs.rm(partial, { force: true }).catch(() => {}); throw e; }
+      // One cleaned copy per recording is enough: older settings are made again when they are asked for.
+      for (const old of await fs.readdir(dir)) if (old.startsWith(`source-${index}-`) && old !== name) await fs.rm(path.join(dir, old), { force: true }).catch(() => {});
+    }
+    dry.set(index, { soundFile: out, soundStart: start });
+  }
+  return { plan: { ...plan, clips: plan.clips.map(c => ({ ...c, ...(c.hasAudio ? dry.get(c.sourceIndex) : {}) })) }, warnings };
+}
 async function withStabilization(project, plan) {
   if (!plan.clips.some(c => c.stabilize > 0)) return plan;
   const { inspectFfmpeg } = await import('./ffmpeg.mjs');
@@ -2308,19 +2399,20 @@ export async function audioRepairProject(id, request = {}) {
       // Narrow bands: mains hum is a sharp line at 50 or 60 Hz; the reference is the average of 40 and 75 Hz.
       const band = async f => (await astatsOf(s.file, `bandpass=f=${f}:width_type=q:w=30,bandpass=f=${f}:width_type=q:w=30`, seconds)).rms;
       const bands = { 50: await band(50), 60: await band(60), ref: ((await band(40)) + (await band(75))) / 2 };
+      const room = await roomOf(s), speech = Boolean(project.transcripts?.[i]);
       const advice = audioRepairAdvice({ bands, peak: overall.peak, clipped: overall.peakCount, noiseFloor: overall.noiseFloor });
-      rows.push({ sourceIndex: i, name: s.name, rmsDb: overall.rms, peakDb: overall.peak, noiseFloorDb: overall.noiseFloor, humDb: { 50: bands[50], 60: bands[60], reference: bands.ref }, advice });
+      rows.push({ sourceIndex: i, name: s.name, rmsDb: overall.rms, peakDb: overall.peak, noiseFloorDb: overall.noiseFloor, humDb: { 50: bands[50], 60: bands[60], reference: bands.ref }, roomSeconds: room.t60, ...(echoAdvice(room.t60) ? { echo: echoAdvice(room.t60) } : {}), advice: { ...advice, echo: speech ? echoAdvice(room.t60) : 0 } });
     }
-    const suggestion = normalizeAudioRepair({ hum: rows.map(r => r.advice.hum).find(Boolean) ?? 0, declip: rows.some(r => r.advice.declip), declick: false, denoise: Math.max(0, ...rows.map(r => r.advice.denoise)) });
+    const suggestion = normalizeAudioRepair({ hum: rows.map(r => r.advice.hum).find(Boolean) ?? 0, declip: rows.some(r => r.advice.declip), declick: false, denoise: Math.max(0, ...rows.map(r => r.advice.denoise)), echo: Math.max(0, ...rows.map(r => r.advice.echo)) });
     const levels = project.plan ? levelMatch(project.plan.clips, project.sources) : [];
     return { sources: rows, suggestion, levelShots: levels, current: project.options.audioRepair ?? null,
-      note: 'Measured on the first 2 minutes of each recording. Apply with {action:"apply", auto:true} or choose hum/declick/declip/denoise yourself; levelShots evens out shot loudness.' };
+      note: 'Measured on the first 2 minutes of each recording. Apply with {action:"apply", auto:true} or choose hum/declick/declip/denoise/echo yourself; levelShots evens out shot loudness. roomSeconds is how long the room keeps sounding; `echo` is advice for speech only (auto uses it when there is a transcript).' };
   }
   if (!['apply', 'off'].includes(action)) throw new StudioError('INVALID_ARGUMENTS', 'action: analyze, apply or off.');
   let repair = null;
   if (action === 'apply') {
     const base = request.auto ? (await audioRepairProject(id, { action: 'analyze' })).suggestion ?? {} : {};
-    try { repair = normalizeAudioRepair({ ...base, ...Object.fromEntries(['hum', 'declick', 'declip', 'denoise'].filter(k => request[k] !== undefined).map(k => [k, request[k]])) }); }
+    try { repair = normalizeAudioRepair({ ...base, ...Object.fromEntries(['hum', 'declick', 'declip', 'denoise', 'echo'].filter(k => request[k] !== undefined).map(k => [k, request[k]])) }); }
     catch (e) { throw new StudioError('INVALID_AUDIO', e.message); }
   }
   const operations = [{ op: 'set_options', options: { audioRepair: repair } }];
@@ -2330,7 +2422,7 @@ export async function audioRepairProject(id, request = {}) {
     for (const g of gains.slice(0, 98)) operations.push({ op: 'set', clip: g.clip, gain: g.gain });
     levelled = Math.min(98, gains.length);
   }
-  const what = repair ? [repair.hum && `${repair.hum} Hz hum`, repair.declick && 'clicks', repair.declip && 'clipping', repair.denoise && `noise ${Math.round(repair.denoise * 100)}%`].filter(Boolean).join(', ') : 'off';
+  const what = repair ? [repair.hum && `${repair.hum} Hz hum`, repair.declick && 'clicks', repair.declip && 'clipping', repair.denoise && `noise ${Math.round(repair.denoise * 100)}%`, repair.echo && `echo ${Math.round(repair.echo * 100)}%`].filter(Boolean).join(', ') : 'off';
   const edit = await editProject(id, { revision: request.revision, author: request.author, dryRun: request.dryRun, summary: `Audio repair: ${what}${levelled ? `; levelled ${levelled} shot(s)` : ''}`, operations });
   return { ...edit, audioRepair: repair, levelled };
 }
@@ -2892,6 +2984,15 @@ async function watchExport(project, item, { platform = null, draft = false } = {
       if (sound.some(i => i.code === 'DEAD_AIR' || i.code === 'NO_SOUND')) base.issues = base.issues.filter(i => i.code !== 'QC_SILENCE');
     }
   } catch (e) { watched.skipped.push(`sound: ${e.message}`); }
+
+  // from shot to shot: the frames on both sides of every hard cut
+  if (current && clips.length > 1) {
+    try {
+      const rows = layout(clips), at = rows.map((r, i) => i).filter(i => i && !(rows[i].overlapIn > 0));
+      const flow = continuityIssues(rows, at, await framesAroundCuts(item.output, at.map(i => intro + rows[i].timelineStart), { tools }), { allowJumpCuts: options.allowJumpCuts === true });
+      extra.push(...flow.issues); watched.cuts = { total: at.length, measured: flow.measured.length };
+    } catch (e) { if (e.code === 'JOB_STOPPED') throw e; watched.skipped.push(`cuts: ${e.message}`); }
+  }
 
   // picture: where the text really lands and whether it can be read there
   if (!current) watched.skipped.push('text and captions: the render is of an older revision');

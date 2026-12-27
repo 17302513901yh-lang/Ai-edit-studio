@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/site/assets/icon.png" alt="AI Edit Studio icon" width="96" height="96"></p>
 
-# AI Edit Studio — Director 0.16
+# AI Edit Studio — Director 0.17
 <p align="center"><b>Your footage. Your story. Your studio.</b><br>A local-first video editor for creators and their AI agents.</p>
 <p align="center"><a href="https://laaielichter.github.io/Ai-edit-studio/">Project website</a> · <a href="#install-and-start-windows-beta">Get started</a> · <a href="docs/INTEGRATIONS.md">Connect your agent</a> · <a href="CONTRIBUTING.md">Contribute</a></p>
 
@@ -19,6 +19,16 @@ leaves your machine; originals are only read.
 [docs/README.nl.md](docs/README.nl.md). Hindi quick start: [docs/README.hi.md](docs/README.hi.md).*
 
 ## What it does
+
+**New in 0.17 — craft**
+
+- **Less room echo** — for a voice in a hollow room. Measured from the recording, taken out on this computer, same timing.
+- **Finds the face cam, map or score** — what stands still while the game moves goes on top of your 9:16 crop in one click.
+- **Cuts that flow** — the check of the render also looks at every cut: colour jumps, hops and movement that turns around.
+- **Scopes** — a waveform and a vectorscope of the monitor, with a line for skin of every tone.
+- **Editing memory, if you want it** — off by default. It learns what you keep changing after an auto-edit, shows it, and
+  forgets it when you say so. Settings only, on this computer only.
+- **AMD, Intel and Apple encoders** — on request, tried before they are used.
 
 **New in 0.16 — evidence**
 
@@ -248,6 +258,9 @@ Use `node cli.mjs --version` (or `-v` or `version`) to print the installed versi
 
 FFmpeg/ffprobe are found on `PATH`, in `tools/ffmpeg/bin` under the app or data folder, or via `FFMPEG_PATH` / `FFPROBE_PATH`.
 
+**Encoder.** NVIDIA NVENC is used by itself when it works, otherwise libx264. `AI_EDIT_STUDIO_ENCODER=amf`, `qsv` or
+`videotoolbox` asks for AMD, Intel or Apple, and `software` for libx264. `node cli.mjs doctor` shows what works on your computer.
+
 **Storage.** Projects and renders go to the data folder: the one you chose in the installer, otherwise
 `Documents\AI Edit Studio` on Windows and `.studio-data` next to the app on macOS/Linux. To pick another folder:
 
@@ -269,7 +282,8 @@ The server binds to `127.0.0.1:32146` only (`GAME_TRAILER_STUDIO_PORT` to change
   Formats the browser cannot play (e.g. some MKV/HEVC) still edit fine; watch the rendered preview.
 - Timelines from and to other editors were tested with reference libraries and Apple's DTD, not inside Premiere, Resolve or
   Final Cut Pro. Effects and grades of other editors do not come along.
-- Speed on NVIDIA cards has not been measured yet ([BENCHMARKS.md](BENCHMARKS.md)).
+- Speed on NVIDIA cards has not been measured yet, and the AMD and Intel encoders were not tried on such a card
+  ([BENCHMARKS.md](BENCHMARKS.md)).
 - SDR / H.264 output; 4K is Lanczos upscaling, not AI detail.
 - Beta: not yet verified by many outside users. Bug reports are welcome as GitHub issues.
 

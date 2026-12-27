@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.17.0 — craft: hollow rooms, face cams, cuts that flow, and a memory you control (71 tools)
+
+- **Less room echo** (Audio tab, `studio_audio_repair {echo: 0–1}`). The studio measures how long the room keeps sounding
+  and takes that tail out of the recording's sound, on this computer and without a model. The timing stays exactly the
+  same and originals are not touched. In our test with computer-made speech in computed rooms, the speech came 3 to 5 dB
+  closer to the same speech without the late echo. It cannot repair a voice that is far from the microphone.
+- **Find a face cam, map or score by itself** (`studio_reframe {hud:"find"|"apply"}`, button in the Shot tab). Parts that
+  stand still while the picture moves are found, and the ones a vertical crop loses are put on top of it.
+- **How the cuts flow.** `studio_watch` looks at the frames on both sides of every hard cut: the same view that changes
+  colour, a picture that hops, and movement that turns around. Tips, not errors.
+- **Scopes** (Style tab): brightness and colour of the monitor, with the line on which skin of every tone falls.
+- **Editing memory** (Style tab, `studio_style {action:"memory"}`), **off until you turn it on**. What you keep changing after
+  an auto-edit becomes the start of the next one, after three edits that agree. You see every preference and can remove
+  it. It holds settings and numbers, no footage, names or words, and stays on this computer.
+- **AMD, Intel and Apple encoders** on request: `AI_EDIT_STUDIO_ENCODER=amf`, `qsv` or `videotoolbox` (or `software`). The
+  encoder is tried first; if it does not work, the render uses the software encoder and says so. `studio_doctor` lists what
+  works here. NVIDIA is still chosen by itself. These were not measured on real AMD or Intel cards yet.
+
 ## 0.16.0 — evidence: why every shot is there, versions that differ, and a check that skips nothing (71 tools)
 
 - **Why is this shot here?** (button in the Shot tab, `studio_timeline {explain:true}`). For every shot: who made it and in

@@ -9,7 +9,7 @@
 <body>
 <a class="skip" href="#app">Skip to the editor</a>
 <header class="topbar">
-  <a class="brand" href="/" title="Home"><span class="mark" aria-hidden="true">▸</span><span class="brand-name">AI EDIT <b>STUDIO</b></span><small>DIRECTOR 0.16</small></a>
+  <a class="brand" href="/" title="Home"><span class="mark" aria-hidden="true">▸</span><span class="brand-name">AI EDIT <b>STUDIO</b></span><small>DIRECTOR 0.17</small></a>
   <div class="project-bar" id="project-bar" hidden>
     <span id="project-title" class="project-title"></span>
     <span id="revision" class="chip" title="Saved revision"></span>
@@ -203,7 +203,7 @@
             <div id="track-list" class="overlay-list"></div>
             <div id="inset-list" class="overlay-list"></div>
             <p id="track-busy" class="help" role="status" hidden>Following the subject…</p>
-            <div class="row-actions"><button type="button" id="region-add" class="ghost" title="Add an area at the playhead; then set where it is and for how long">Hide an area at playhead</button></div>
+            <div class="row-actions"><button type="button" id="region-add" class="ghost" title="Add an area at the playhead; then set where it is and for how long">Hide an area at playhead</button> <button type="button" id="hud-find" class="ghost" title="Looks for a face cam, map or score that stands still while the picture moves, and shows it on top of the 9:16 crop">▣ Find face cam, map or score</button></div>
             <p class="help">For a face, a licence plate or a name. Drag the outline in the monitor to move it and its corner to resize it; the render blurs it.</p>
             <p class="help">Something that moves: put the outline on it once and click “Follow it”. The area then moves along through the whole shot, also after you cut or re-time it.</p>
             <p class="help">A face cam, map or score that falls outside a vertical crop: put the outline on it and click “On top in 9:16”.</p>
@@ -243,6 +243,11 @@
         <label class="range-label">LUT strength <output id="lut-strength-out">100%</output><input id="lut-strength" type="range" min="0" max="1" step="0.05" value="1"></label>
         <div class="row-actions"><button id="color-auto" class="secondary" type="button">◐ Auto colour</button><button id="color-match" class="ghost" type="button" title="Make the other shots look like the selected shot">Match to selected shot</button></div>
         <p class="help">LUTs show in renders and preview renders. Auto colour sets exposure, contrast and white balance per shot; matching makes cameras look alike. Both write the shot colour controls, so you can fine-tune.</p>
+        <details id="scopes" class="brand-box"><summary>Scopes: brightness and colour of the monitor</summary>
+          <div class="scopes"><canvas id="scope-wave" width="200" height="120" role="img" aria-label="Waveform: brightness from left to right"></canvas><canvas id="scope-vector" width="120" height="120" role="img" aria-label="Vectorscope: which colours, how strong"></canvas></div>
+          <p id="scope-text" class="muted small" role="status"></p>
+          <p class="help">Left: how bright each part of the picture is, 0 is black and 100 is white. Right: the colours; skin of every tone falls on the light line. Measured on the monitor with the live look, so without a LUT.</p>
+        </details>
         <h3>Brand</h3>
         <label>Opening title<input id="title" maxlength="100" placeholder="Your story, brand or game"></label>
         <label>Label · top right<input id="label" maxlength="70" placeholder="e.g. WORK IN PROGRESS"></label>
@@ -250,6 +255,10 @@
         <label>Logo <small>PNG/JPG</small><span class="file-row"><input id="logo" placeholder="Local path"><button type="button" class="ghost" data-choose="logo">Choose…</button></span></label>
         <h3>My styles <small>shared with your agent</small></h3>
         <div class="row-actions"><select id="style-select" aria-label="Saved styles"><option value="">— Saved styles —</option></select><button id="style-apply" class="secondary" type="button">Apply</button><button id="style-save" class="ghost" type="button">Save current as style…</button></div>
+        <h3>Editing memory <small>on this computer only</small></h3>
+        <label class="toggle"><input id="memory-on" type="checkbox"> Learn from my edits <small>what you keep changing after an auto-edit becomes the start of the next one</small></label>
+        <div id="memory-list" class="overlay-list"></div>
+        <div class="row-actions"><span id="memory-text" class="muted small" role="status"></span><button id="memory-clear" class="ghost danger" type="button" hidden>Forget all</button></div>
         <h3>Brand kit <small>logo, colours, font, intro/outro</small></h3>
         <div class="row-actions"><select id="brand-select" aria-label="Brand kits"><option value="">— Brand kits —</option></select><button id="brand-apply" class="secondary" type="button">Apply</button></div>
         <details id="brand-box" class="brand-box"><summary>Create or update a brand kit</summary>
@@ -304,6 +313,7 @@
         <div class="row-actions"><button id="repair-analyse" class="secondary" type="button">Analyse sound</button><span id="repair-info" class="muted small"></span></div>
         <div class="two"><label>Mains hum<select id="repair-hum"><option value="0">Off</option><option value="50">50 Hz</option><option value="60">60 Hz</option></select></label>
           <label class="range-label">Noise reduction <output id="repair-denoise-out">0%</output><input id="repair-denoise" type="range" min="0" max="1" step="0.1" value="0"></label></div>
+        <label class="range-label" title="For a voice in a hollow room. The rendered preview lets you hear it; the live monitor does not.">Less room echo <output id="repair-echo-out">0%</output><input id="repair-echo" type="range" min="0" max="1" step="0.1" value="0"></label>
         <div class="row-actions"><label class="toggle"><input id="repair-declick" type="checkbox"> Clicks</label><label class="toggle"><input id="repair-declip" type="checkbox"> Clipping</label></div>
         <div class="row-actions"><button id="repair-apply" class="secondary" type="button">Apply repair</button><button id="repair-level" class="ghost" type="button">Even out shot levels</button></div>
         <h3>Sound effects <small id="sfx-count" class="muted"></small></h3>

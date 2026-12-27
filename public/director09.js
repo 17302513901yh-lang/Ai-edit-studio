@@ -60,6 +60,8 @@ function renderRepair() {
   if (document.activeElement !== $('repair-hum')) $('repair-hum').value = String(r.hum ?? 0);
   if (document.activeElement !== $('repair-denoise')) $('repair-denoise').value = String(r.denoise ?? 0);
   $('repair-denoise-out').textContent = `${Math.round(Number($('repair-denoise').value) * 100)}%`;
+  if (document.activeElement !== $('repair-echo')) $('repair-echo').value = String(r.echo ?? 0);
+  $('repair-echo-out').textContent = `${Math.round(Number($('repair-echo').value) * 100)}%`;
   $('repair-declick').checked = Boolean(r.declick); $('repair-declip').checked = Boolean(r.declip);
   const n = (ctx.state.options.sfx ?? []).length;
   $('sfx-count').textContent = n ? t('{n} in the edit', { n }) : '';
@@ -70,11 +72,12 @@ async function analyseSound() {
   if (!data) { $('repair-info').textContent = ''; return; }
   S.advice = data;
   const s = data.suggestion;
-  $('repair-info').textContent = s ? [s.hum && t('{h} Hz hum', { h: s.hum }), s.declip && t('clipping'), s.denoise && t('noise')].filter(Boolean).join(' · ') + (data.levelShots.length ? ` · ${t('{n} shots at a different level', { n: data.levelShots.length })}` : '') : t('Clean: nothing to repair.');
-  if (s) { $('repair-hum').value = String(s.hum); $('repair-denoise').value = String(s.denoise); $('repair-declip').checked = s.declip; $('repair-denoise-out').textContent = `${Math.round(s.denoise * 100)}%`; }
+  const hollow = data.sources.find(x => x.echo);
+  $('repair-info').textContent = s || hollow ? [s?.hum && t('{h} Hz hum', { h: s.hum }), s?.declip && t('clipping'), s?.denoise && t('noise'), hollow && t('hollow room ({s} s): for speech, try less echo at {n}%', { s: hollow.roomSeconds, n: Math.round(hollow.echo * 100) })].filter(Boolean).join(' · ') + (data.levelShots.length ? ` · ${t('{n} shots at a different level', { n: data.levelShots.length })}` : '') : t('Clean: nothing to repair.');
+  if (s) { $('repair-hum').value = String(s.hum); $('repair-denoise').value = String(s.denoise); $('repair-declip').checked = s.declip; $('repair-denoise-out').textContent = `${Math.round(s.denoise * 100)}%`; $('repair-echo').value = String(s.echo ?? 0); $('repair-echo-out').textContent = `${Math.round((s.echo ?? 0) * 100)}%`; }
 }
 function repairBody() {
-  return { action: 'apply', hum: Number($('repair-hum').value), denoise: Number($('repair-denoise').value), declick: $('repair-declick').checked, declip: $('repair-declip').checked };
+  return { action: 'apply', hum: Number($('repair-hum').value), denoise: Number($('repair-denoise').value), echo: Number($('repair-echo').value), declick: $('repair-declick').checked, declip: $('repair-declip').checked };
 }
 
 // ------------------------------------------------------------------ wiring
@@ -112,6 +115,7 @@ export function initDirector09(context) {
   $('music-fit').onclick = async () => { const d = await call('music-fit', {}, { label: t('Music fitted to the edit') }); if (d) ctx.toast(t('Music fitted: {m}. Your file is untouched.', { m: d.method })); };
   $('repair-analyse').onclick = analyseSound;
   $('repair-denoise').oninput = () => { $('repair-denoise-out').textContent = `${Math.round(Number($('repair-denoise').value) * 100)}%`; };
+  $('repair-echo').oninput = () => { $('repair-echo-out').textContent = `${Math.round(Number($('repair-echo').value) * 100)}%`; };
   $('repair-apply').onclick = () => call('audio-repair', repairBody(), { label: t('Audio repair applied') });
   $('repair-level').onclick = () => call('audio-repair', { ...repairBody(), levelShots: true }, { label: t('Shot levels evened out') });
   $('sfx-auto').onclick = async () => { const d = await call('sfx', { action: 'auto' }, { label: t('Sound effects added') }); if (d && !d.sfx.length) ctx.toast(t('No transitions, texts or punch-ins to put effects on yet.')); };

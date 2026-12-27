@@ -5,11 +5,22 @@ opslagpaden, `GAME_TRAILER_STUDIO_*`-instellingen en `Start-Game-Trailer-Studio.
 blijven ongewijzigd werken. CLI en agents accepteren ook een nog draaiende server
 met de oude naam. De GitHub-repository is niet hernoemd.
 
-## Director 0.16 — bewijs
+## Director 0.17 — vakwerk
 
 De nieuwste versie: 71 tools voor agents (MCP, HTTP/OpenAPI, CLI) en dezelfde functies in de editor. Alles tussen 0.4.1
 en 0.12 (Director-modus, monteren via tekst, geanimeerde ondertitels, lange montages, muziek-engine, story-documenten)
 staat in de Engelse [README](../README.md) en de [changelog](../CHANGELOG.md).
+
+- **Minder galm:** voor een stem in een holle ruimte. Gemeten uit de opname zelf, op deze computer, met dezelfde timing.
+- **Vindt de facecam, kaart of score:** wat stilstaat terwijl de game beweegt, komt met één klik bovenop je 9:16-uitsnede.
+- **Sneden die lopen:** de controle van de render kijkt ook naar elke snede: kleursprongen, een beeld dat verspringt en
+  beweging die omdraait.
+- **Meetbeelden:** een golfvorm en een vectorscoop van de monitor, met een lijn voor elke huidskleur.
+- **Montagegeheugen, als je wilt:** staat standaard uit. Het leert wat je na een auto-edit steeds aanpast, laat dat zien en
+  vergeet het als je dat zegt. Alleen instellingen, alleen op deze computer.
+- **Encoders van AMD, Intel en Apple:** op verzoek, en eerst uitgeprobeerd.
+
+## Director 0.16 — bewijs
 
 - **Waarom staat dit shot hier?** Per shot: wie het maakte, welke regel het koos en wat er gemeten is. Op het tabblad Shot.
 - **Versies die echt verschillen:** auto-edit maakt op verzoek hooguit twee andere versies (volgorde, tempo of opening),

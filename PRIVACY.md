@@ -14,6 +14,10 @@
   not sent. Use a local agent if even that must stay on your computer.
 - The installer writes a small settings file (data folder and install location) and, only for apps you have,
   adds AI Edit Studio to their configuration (with a backup). `node cli.mjs uninstall` removes those entries.
+- **Editing memory is off until you turn it on** (Style tab). It then keeps, per finished auto-edit: a project number, the
+  platform, the look, caption and fade settings you kept, how long your shots are and which version you chose. No
+  footage, file names, titles or words. The file is `studio/editing-memory.json` in your data folder, and **Forget all**
+  empties it. An agent you connect can read it.
 - Check your export before you share it: names or notifications that are in your footage stay visible.
 
 ---

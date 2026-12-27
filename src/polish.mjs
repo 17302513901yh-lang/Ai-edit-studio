@@ -166,12 +166,13 @@ export function audioRepairAdvice(m) {
 }
 export function normalizeAudioRepair(v) {
   if (v === null || v === undefined || v === false) return null;
-  if (typeof v !== 'object') throw new Error('audioRepair: {hum, declick, declip, denoise}.');
-  const hum = Number(v.hum ?? 0), denoise = Number(v.denoise ?? 0);
+  if (typeof v !== 'object') throw new Error('audioRepair: {hum, declick, declip, denoise, echo}.');
+  const hum = Number(v.hum ?? 0), denoise = Number(v.denoise ?? 0), echo = Number(v.echo ?? 0);
   if (![0, 50, 60].includes(hum)) throw new Error('audioRepair.hum: 0, 50 or 60.');
   if (!(denoise >= 0 && denoise <= 1)) throw new Error('audioRepair.denoise: 0–1.');
-  const out = { hum, declick: Boolean(v.declick), declip: Boolean(v.declip), denoise: r3(denoise) };
-  return out.hum || out.declick || out.declip || out.denoise ? out : null;
+  if (!(echo >= 0 && echo <= 1)) throw new Error('audioRepair.echo: 0–1.');
+  const out = { hum, declick: Boolean(v.declick), declip: Boolean(v.declip), denoise: r3(denoise), ...(echo ? { echo: r3(echo) } : {}) };
+  return out.hum || out.declick || out.declip || out.denoise || out.echo ? out : null;
 }
 /** Numeric-only FFmpeg chain for the programme sound. */
 export function audioRepairChain(v) {
@@ -181,8 +182,11 @@ export function audioRepairChain(v) {
   if (r.declick) parts.push('adeclick');
   if (r.hum) for (let k = 1; k <= 4; k++) parts.push(`bandreject=f=${r.hum * k}:width_type=q:w=${18 + 6 * k}`);
   if (r.denoise) parts.push(`afftdn=nr=${(6 + 18 * r.denoise).toFixed(1)}:nf=-${(50 - 12 * r.denoise).toFixed(1)}:tn=1`);
-  return `${parts.join(',')},`;
+  // Echo is taken out of the recordings before the mix (dereverb.mjs), not here.
+  return parts.length ? `${parts.join(',')},` : '';
 }
+/** Echo reduction for a measured room, 0 for a dry one. Rooms under about 0.4 s sound like a normal voice recording. */
+export const echoAdvice = t60 => (t60 !== null && t60 >= 0.45 ? r3(clamp(0.3 + (t60 - 0.45) * 0.8, 0.3, 0.9)) : 0);
 /** Even out shot loudness (dialogue/game levels from the analysis) with per-shot gain. */
 export function levelMatch(clips, sources, { maxBoost = 2, maxCut = 0.5 } = {}) {
   const curves = curvesFor(sources), levels = [];
