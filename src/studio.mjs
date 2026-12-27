@@ -16,6 +16,7 @@ import { applyOperations, brokenProtection, protectionError, coreClips, diffEdit
 import { analyzeMusicFile, timelineBeats } from './beats.mjs';
 import { reviewEdit, describeTimeline, curvesFor, highlights as findHighlights, hookScore } from '../public/insights.js';
 import { templateOptions } from './templates.mjs';
+import { framesAroundCuts, continuityIssues } from './continuity.mjs';
 import { findHud, insetsFor } from './hud.mjs';
 import { measureRoom, writeDry, DRY_VERSION } from './dereverb.mjs';
 import { explainClips, originOf } from './explain.mjs';
@@ -2952,6 +2953,15 @@ async function watchExport(project, item, { platform = null, draft = false } = {
       if (sound.some(i => i.code === 'DEAD_AIR' || i.code === 'NO_SOUND')) base.issues = base.issues.filter(i => i.code !== 'QC_SILENCE');
     }
   } catch (e) { watched.skipped.push(`sound: ${e.message}`); }
+
+  // from shot to shot: the frames on both sides of every hard cut
+  if (current && clips.length > 1) {
+    try {
+      const rows = layout(clips), at = rows.map((r, i) => i).filter(i => i && !(rows[i].overlapIn > 0));
+      const flow = continuityIssues(rows, at, await framesAroundCuts(item.output, at.map(i => intro + rows[i].timelineStart), { tools }), { allowJumpCuts: options.allowJumpCuts === true });
+      extra.push(...flow.issues); watched.cuts = { total: at.length, measured: flow.measured.length };
+    } catch (e) { if (e.code === 'JOB_STOPPED') throw e; watched.skipped.push(`cuts: ${e.message}`); }
+  }
 
   // picture: where the text really lands and whether it can be read there
   if (!current) watched.skipped.push('text and captions: the render is of an older revision');
