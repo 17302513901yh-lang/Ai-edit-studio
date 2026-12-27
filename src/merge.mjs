@@ -6,7 +6,7 @@ import { CLIP_FIELDS, coreClips, layout, clipAt, totalDuration } from '../public
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const r3 = n => Math.round(n * 1000) / 1000;
 /** Fields that only make sense together. */
-const GROUPS = { cut: ['sourceIndex', 'start', 'end', 'speed'], framing: ['framing', 'zoom', 'zoomEnd', 'focusX', 'focusY', 'focusXEnd', 'focusYEnd', 'follow'], transition: ['transition', 'transitionSeconds'] };
+const GROUPS = { cut: ['sourceIndex', 'start', 'end', 'speed'], framing: ['framing', 'zoom', 'zoomEnd', 'focusX', 'focusY', 'focusXEnd', 'focusYEnd', 'follow', 'camera'], transition: ['transition', 'transitionSeconds'] };
 const GROUPED = new Set(Object.values(GROUPS).flat());
 for (const f of CLIP_FIELDS) if (f !== 'id' && !GROUPED.has(f)) GROUPS[f] = [f];
 const part = (clip, group) => Object.fromEntries(GROUPS[group].map(f => [f, clip?.[f]]));

@@ -1,7 +1,7 @@
 // Program/source playback for the browser monitor. Plays ORIGINAL sources clip by
 // clip with two alternating <video> elements so cuts land close to the frame.
 // Look, captions and titles are CSS approximations; the FFmpeg render is leading.
-import { layout, insetBox } from './edit-ops.js';
+import { layout, insetBox, cameraAt } from './edit-ops.js';
 import { keyPixels } from './chroma.js';
 import { mapCaptions } from './captions.js';
 import { t } from './i18n.js';
@@ -32,7 +32,7 @@ export class Player {
     this.bg = stage.querySelector('#stage-bg');
     this.img = stage.querySelector('#stage-img');
     this.still = null; // { row, startedAt, base } while a still image is on screen
-    videos.forEach(v => v.addEventListener('seeked', () => { this.drawBg(); this.insets(); }));
+    videos.forEach(v => v.addEventListener('seeked', () => { const shot = this.mode === 'program' ? this.rows[this.current] : null; if (shot?.camera?.length && v === this.video) this.moveCamera(v, shot, v.currentTime); this.drawBg(); this.insets(); }));
     videos.forEach(v => { v.muted = false; v.addEventListener('error', () => this.onState?.({ error: t('The browser cannot play this source format. A rendered preview (MP4) does work.') })); });
   }
   get video() { return this.videos[this.active]; }
@@ -115,6 +115,7 @@ export class Player {
 
   transform(video, clip) {
     if (!clip || clip.framing !== 'fill') { video.style.objectFit = 'contain'; video.style.transform = clip?.mirror ? 'scaleX(-1)' : ''; video.style.objectPosition = ''; video.style.transformOrigin = ''; return; }
+    if (clip.camera?.length) { this.moveCamera(video, clip, video.readyState >= 1 ? video.currentTime : clip.start); return; }
     const fx = (clip.focusX ?? 0.5) * 100, fy = (clip.focusY ?? 0.5) * 100;
     video.style.objectFit = 'cover'; video.style.objectPosition = `${fx}% ${fy}%`;
     video.style.transformOrigin = `${fx}% ${fy}%`;
@@ -132,6 +133,12 @@ export class Player {
         if (panning) { video.style.objectPosition = `${ex}% ${ey}%`; video.style.transformOrigin = `${ex}% ${ey}%`; }
       });
     }
+  }
+
+  /** Camera points: the crop of this very frame, set again on every frame while the shot plays. */
+  moveCamera(video, clip, second) {
+    const c = cameraAt(clip, Math.max(clip.start, Math.min(clip.end, second))), place = `${(c.focusX * 100).toFixed(2)}% ${(c.focusY * 100).toFixed(2)}%`;
+    Object.assign(video.style, { transition: 'none', objectFit: 'cover', objectPosition: place, transformOrigin: place, transform: `scale(${c.zoom})${clip.mirror ? ' scaleX(-1)' : ''}` });
   }
 
   clipIndexAt(t) {
@@ -391,6 +398,7 @@ export class Player {
   }
 
   overlay(t) {
+    const shot = this.mode === 'program' ? this.rows[this.current] : null; if (shot?.camera?.length && this.video.readyState >= 1) this.moveCamera(this.video, shot, this.video.currentTime);
     this.layer(t); this.regions(t); this.insets();
     const { title, caption, end, texts } = this.overlays, o = this.options;
     if (texts) {

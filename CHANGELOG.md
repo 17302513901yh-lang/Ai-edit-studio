@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.18.0 — camera points (71 tools)
+
+- **Move and zoom freely inside a shot** (Shot tab → Camera points, edit field `camera`). Put the playhead somewhere, choose
+  zoom and place, and that is a point. The camera moves between the points by itself and starts and stops softly. The
+  monitor shows it live.
+- Points belong to the footage: they stay right when you trim, split or re-time the shot, and in every format. Areas you
+  hid stay where they were while the camera moves, and followed subjects stay covered.
+- Camera points replace the zoom from start to end and a followed subject in the same shot; the last choice wins.
+
 ## 0.17.0 — craft: hollow rooms, face cams, cuts that flow, and a memory you control (71 tools)
 
 - **Less room echo** (Audio tab, `studio_audio_repair {echo: 0–1}`). The studio measures how long the room keeps sounding

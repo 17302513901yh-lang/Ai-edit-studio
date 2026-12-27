@@ -7,13 +7,11 @@ asking. Why these priorities: [COMPETITION.md](COMPETITION.md). Measurements: [B
 
 ## Next, in this order
 
-1. **Camera keyframes.** Free points for zoom and position inside a shot, stored in source seconds like the tracks, so
-   they survive cuts. Hidden areas must follow the same path.
-2. **Measure on Windows with an NVIDIA card**: `node tools/benchmark.mjs --out rtx5080.json`, then decide where
+1. **Measure on Windows with an NVIDIA card**: `node tools/benchmark.mjs --out rtx5080.json`, then decide where
    hardware decoding pays off. Needs that PC. The AMD and Intel encoders need such a card too.
-3. **Search the picture.** Needs a local vision model as an optional install, like whisper.cpp now. Check licence,
+2. **Search the picture.** Needs a local vision model as an optional install, like whisper.cpp now. Check licence,
    size and speed on a normal PC first. Without it, no claim of "understanding" the picture.
-4. **Nested timelines.** Large: it touches the edit model, the renderer, the history and every tool. Write the model down
+3. **Nested timelines.** Large: it touches the edit model, the renderer, the history and every tool. Write the model down
    first.
 
 Open issues for contributors are on [GitHub](https://github.com/laaielichter/Ai-edit-studio/issues). Do not take an
@@ -43,7 +41,7 @@ issue that somebody claimed.
 | 18 | Repair | ✅ | `studio_watch {action:"fix"}`, takes back what makes it worse |
 | 19 | Editing memory | ✅★ | Off by default; settings and pace per platform, visible and removable |
 | 20 | Versions | ✅★ | Revisions, diff, restore, copies, merge. 🟡 no visual diff in one step |
-| 21 | Timeline | 🟡★ | Frame exact, ripple, snapping, protection, stop and resume. No nesting, no free keyframes |
+| 21 | Timeline | 🟡★ | Frame exact, ripple, snapping, protection, stop and resume, camera points. No nesting, no keyframes for other settings |
 | 22 | Proxies | 🟡 | `studio_proxies`, on request. Not automatic, 8K not tested |
 | 23 | Hardware | 🟡★ | NVENC by itself; AMD, Intel and Apple on request; always a fallback. No hardware decoding, not measured on real cards |
 | 24 | Exchange | ✅★ | OTIO, FCPXML, XML and EDL in; OTIO, FCPXML, EDL, CSV, SRT and VTT out. Round trips tested; not opened in the real editors |

@@ -8,7 +8,7 @@
 // second — the two limits are equal today by that argument, not by accident.
 export const LIMITS = Object.freeze({ clips: 200, editSeconds: 1200, captions: 1200, sources: 24, sourceSeconds: 7200, minSource: 0.5, minTimeline: 0.25, texts: 100, markers: 100, overlays: 50 });
 export const CLIP_FIELDS = Object.freeze(['id', 'sourceIndex', 'start', 'end', 'speed', 'gain', 'framing', 'zoom', 'zoomEnd', 'focusX', 'focusY', 'focusXEnd', 'focusYEnd', 'mirror', 'label', 'audioShift',
-  'transition', 'transitionSeconds', 'brightness', 'contrast', 'saturation', 'temperature', 'sharpen', 'denoise', 'stabilize', 'locked', 'follow']);
+  'transition', 'transitionSeconds', 'brightness', 'contrast', 'saturation', 'temperature', 'sharpen', 'denoise', 'stabilize', 'locked', 'follow', 'camera']);
 /** Transition INTO a clip from the previous one. Keys are FFmpeg xfade names (plus cut). */
 export const TRANSITIONS = Object.freeze({
   cut: 'Cut', fade: 'Dissolve', fadeblack: 'Dip to black', fadewhite: 'Dip to white',
@@ -133,6 +133,7 @@ export function coreClip(clip) {
   if (row.focusXEnd !== undefined && row.focusXEnd === (row.focusX ?? 0.5)) delete row.focusXEnd;
   if (row.focusYEnd !== undefined && row.focusYEnd === (row.focusY ?? 0.5)) delete row.focusYEnd;
   if (!row.follow) delete row.follow;
+  if (!row.camera?.length || row.framing !== 'fill') delete row.camera;
   if (row.framing === 'fit' || !row.framing) { delete row.framing; delete row.follow; delete row.zoomEnd; delete row.focusXEnd; delete row.focusYEnd; if (row.zoom === 1) delete row.zoom; if (row.focusX === 0.5) delete row.focusX; if (row.focusY === 0.5) delete row.focusY; }
   if (row.mirror === false) delete row.mirror;
   if (!row.audioShift) delete row.audioShift;
@@ -269,6 +270,7 @@ const SETTABLE = {
   denoise: v => { if (typeof v !== 'boolean') throw new EditError('denoise: true/false.'); return v; },
   stabilize: v => num(v, 'stabilize', 0, 1),
   locked: v => { if (typeof v !== 'boolean') throw new EditError('locked: true/false.'); return v; },
+  camera: v => (v === null || v === '' || (Array.isArray(v) && !v.length) ? null : normalizeCamera(v)),
   follow: v => { if (v !== null && v !== '' && !/^[a-z0-9]{1,24}$/.test(String(v))) throw new EditError('follow: the id of a track, or "" to stop following.'); return v || ''; },
 };
 function applyProps(clip, props) {
@@ -282,7 +284,10 @@ function applyProps(clip, props) {
   // A crop follows either a tracked subject or a focus point set by hand; the last choice wins.
   if (props.follow) next.framing = 'fill';
   else if (['focusX', 'focusY', 'focusXEnd', 'focusYEnd'].some(k => props[k] !== undefined) || props.follow === '') delete next.follow;
-  if (props.framing === 'fit') { delete next.follow; next.zoom = 1; delete next.zoomEnd; delete next.focusXEnd; delete next.focusYEnd; }
+  // Camera points steer zoom and place together: they replace the start-to-end move and a followed subject, and the other way round.
+  if (next.camera && props.camera) { next.framing = 'fill'; const first = cameraAt(next, next.start), last = cameraAt(next, next.end); Object.assign(next, first, { zoomEnd: last.zoom, focusXEnd: last.focusX, focusYEnd: last.focusY }); delete next.follow; }
+  else if (['zoom', 'zoomEnd', 'focusX', 'focusY', 'focusXEnd', 'focusYEnd'].some(k => props[k] !== undefined) || props.follow || !next.camera) delete next.camera;
+  if (props.framing === 'fit') { delete next.camera; delete next.follow; next.zoom = 1; delete next.zoomEnd; delete next.focusXEnd; delete next.focusYEnd; }
   if (next.zoomEnd !== undefined && next.zoomEnd === (next.zoom ?? 1)) delete next.zoomEnd;
   if (next.focusXEnd !== undefined && next.focusXEnd === (next.focusX ?? 0.5)) delete next.focusXEnd;
   if (next.focusYEnd !== undefined && next.focusYEnd === (next.focusY ?? 0.5)) delete next.focusYEnd;
@@ -692,6 +697,37 @@ export function framingMap(srcAspect, outAspect, { cover = false, zoom = 1, focu
   return { kx: sw / A, bx: -x0 / A, ky: sh, by: -y0 };
 }
 
+/** Camera points of a shot: [[SOURCE second, zoom 1–2, focusX 0–1, focusY 0–1]…], in order of time. */
+export function normalizeCamera(value) {
+  if (!Array.isArray(value) || value.length > 40) throw new EditError('camera: at most 40 points.');
+  const points = value.map(p => {
+    if (!Array.isArray(p) || p.length !== 4) throw new EditError('camera: a point is [source second, zoom, focusX, focusY].');
+    return [round(num(p[0], 'camera second', 0, LIMITS.sourceSeconds)), round(num(p[1], 'camera zoom', 1, 2)), round(num(p[2], 'camera focusX', 0, 1)), round(num(p[3], 'camera focusY', 0, 1))];
+  }).sort((a, b) => a[0] - b[0]);
+  if (points.some((p, i) => i && p[0] - points[i - 1][0] < 0.04)) throw new EditError('camera: two points are at the same moment.');
+  return points;
+}
+/** Zoom and focus of a shot at a source second. Between two points the camera starts and stops softly; before the first and after the last it rests. */
+export function cameraAt(clip, second) {
+  if (clip.camera?.length && clip.framing === 'fill') {
+    const c = clip.camera, i = c.findIndex(p => p[0] > second);
+    if (i <= 0) { const p = i === 0 ? c[0] : c.at(-1); return { zoom: p[1], focusX: p[2], focusY: p[3] }; }
+    const a = c[i - 1], b = c[i], p = (second - a[0]) / (b[0] - a[0]), e = p * p * (3 - 2 * p), mix = k => round4(a[k] + (b[k] - a[k]) * e);
+    return { zoom: mix(1), focusX: mix(2), focusY: mix(3) };
+  }
+  const p = Math.max(0, Math.min(1, (second - clip.start) / Math.max(1e-6, clip.end - clip.start))), e = p * p * (3 - 2 * p), z = clip.zoom ?? 1, x = clip.focusX ?? 0.5, y = clip.focusY ?? 0.5;
+  return { zoom: z + ((clip.zoomEnd ?? z) - z) * p, focusX: x + ((clip.focusXEnd ?? x) - x) * e, focusY: y + ((clip.focusYEnd ?? y) - y) * e };
+}
+const round4 = n => Math.round(n * 10000) / 10000;
+/** The same as straight lines for a renderer: [[second of the shot, focusX, focusY, zoom]…], or null without camera points. */
+export function cameraPath(clip) {
+  if (!clip.camera?.length || clip.framing !== 'fill') return null;
+  const speed = clip.speed || 1, times = new Set([clip.start, clip.end]);
+  clip.camera.forEach((p, i) => { const q = clip.camera[i + 1]; for (let k = 0; k < (q ? 8 : 1); k++) { const s = p[0] + (q ? (q[0] - p[0]) * k / 8 : 0); if (s > clip.start && s < clip.end) times.add(s); } });
+  const path = [...times].sort((a, b) => a - b).map(s => { const c = cameraAt(clip, s); return [round4((s - clip.start) / speed), c.focusX, c.focusY, c.zoom]; });
+  return path.filter((p, i) => !i || i === path.length - 1 || [1, 2, 3].some(k => p[k] !== path[i - 1][k] || p[k] !== path[i + 1][k]));
+}
+
 export const INSET_POSITIONS = Object.freeze(['top', 'bottom', 'top-left', 'top-right', 'bottom-left', 'bottom-right']);
 /**
  * Where an inset (a part of the source shown a second time in an upright frame: a face cam, a map, a score) sits in
@@ -722,9 +758,9 @@ export function interpolateKeys(keys, t) {
 export function trackedAt(tracks = [], clips = [], sources = [], t = 0) {
   if (!tracks.length || !clips.length) return [];
   const hit = clipAt(clips, t); if (!hit) return [];
-  const { clip, sourceTime } = hit, p = Math.max(0, Math.min(1, (sourceTime - clip.start) / (clip.end - clip.start))), e = p * p * (3 - 2 * p);
-  const v = sources[clip.sourceIndex]?.video, aspect = v?.width > 0 && v?.height > 0 ? v.width / v.height : 16 / 9, mix = (a, b, k) => a + ((b ?? a) - a) * k;
-  const map = framingMap(aspect, 16 / 9, clip.framing === 'fill' ? { cover: true, zoom: mix(clip.zoom ?? 1, clip.zoomEnd, p), focusX: mix(clip.focusX ?? 0.5, clip.focusXEnd, e), focusY: mix(clip.focusY ?? 0.5, clip.focusYEnd, e) } : {});
+  const { clip, sourceTime } = hit;
+  const v = sources[clip.sourceIndex]?.video, aspect = v?.width > 0 && v?.height > 0 ? v.width / v.height : 16 / 9;
+  const map = framingMap(aspect, 16 / 9, clip.framing === 'fill' ? { cover: true, ...cameraAt(clip, sourceTime) } : {});
   return tracks.filter(k => k.sourceIndex === clip.sourceIndex && sourceTime >= k.keys[0][0] - 0.01 && sourceTime <= k.keys.at(-1)[0] + 0.1).map(track => {
     let [, x, y, w, h] = interpolateKeys(track.keys, sourceTime); const pad = track.pad ?? 0.15;
     x -= w * pad / 2; y -= h * pad / 2; w *= 1 + pad; h *= 1 + pad; if (clip.mirror) x = 1 - x - w;

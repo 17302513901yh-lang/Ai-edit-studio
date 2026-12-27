@@ -18,6 +18,13 @@ Set up every agent app at once: `node cli.mjs install` (see INSTALL.md). The ser
 the hidden daemon when needed; HTTP callers start it with `node server.mjs` or the start script.
 Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your name on every revision.
 
+## New in 0.18 — camera points (71 tools)
+
+- `{op:"set", clip, camera:[[second, zoom, focusX, focusY], …]}` moves the crop freely inside a shot: seconds of the SOURCE, zoom
+  1–2, focus 0–1. Movement between points is eased; before the first and after the last point the camera rests. `camera:[]`
+  removes them. They replace `zoom`, `zoomEnd`, `focus…` and `follow` of that shot, and setting one of those removes the points.
+- Check it with `studio_render_range` on the shot, or `studio_frame` of a preview at the moment of a point.
+
 ## New in 0.17 — craft (71 tools)
 
 - `studio_audio_repair {action:"analyze"}` also returns `roomSeconds` and, for a hollow room, `echo` (advice for speech). Apply with

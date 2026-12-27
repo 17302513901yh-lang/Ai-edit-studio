@@ -12,7 +12,7 @@ import { initDirector07, render07, onTab07, reset07, decorateExport } from './di
 import { initDirector08, render08, onTab08, reset08 } from './director08.js';
 import { initDirector09, render09, onTab09 } from './director09.js';
 import { initMusic, renderMusic, onTabMusic } from './music.js';
-import { initControl, renderControl, renderShotControls, renderJob, renderTrackBoxes, resetControl, onTabControl, toggleLock } from './control.js';
+import { initControl, renderControl, renderCamera, renderShotControls, renderJob, renderTrackBoxes, resetControl, onTabControl, toggleLock } from './control.js';
 import { initCraft, onTabCraft } from './craft.js';
 import { initWatch, renderWatch, onTabWatch, resetWatch } from './watch.js';
 
@@ -77,7 +77,7 @@ const timeline = new Timeline($('timeline'), {
 
 function onPlayerTime(t) {
   if (state.mode === 'program') {
-    state.playhead = t; renderTrackBoxes(t); timeline.renderPlayhead(t); if (player.playing) timeline.follow(t);
+    state.playhead = t; renderTrackBoxes(t); renderCamera(); timeline.renderPlayhead(t); if (player.playing) timeline.follow(t);
     $('timecode').textContent = formatTime(t, 2);
   } else {
     $('timecode').textContent = formatTime(t, 2); renderSourceScrub();
@@ -1092,7 +1092,7 @@ initDirector07({ state, api, endpoint, toast, status, save, acceptProject, rende
 initDirector09({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, history, snapshot, fillOptions, updateChrome, conflict, busy, edit, setOption, upload,
   pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initCraft({ player, api, toast });
-initControl({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, conflict, busy, edit, refreshList, fillOptions, loadHistory: () => loadHistory(), openProject: id => openProject(id), pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
+initControl({ rowOf: id => layout(state.clips).find(r => r.id === id), seek: t => seek(t), state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, conflict, busy, edit, refreshList, fillOptions, loadHistory: () => loadHistory(), openProject: id => openProject(id), pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initWatch({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, seek, conflict, busy, edit, pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initMusic({ state, api, endpoint, toast, save, acceptProject, renderAll, statusView, history, snapshot, fillOptions, updateChrome, conflict, busy });
 initDirector08({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, seek, history, snapshot, fillOptions, updateChrome, conflict, busy, edit, peekSource,
