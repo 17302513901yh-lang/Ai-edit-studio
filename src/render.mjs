@@ -3,7 +3,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { DATA_ROOT, StudioError, ensureDataRoot, safeResolveWithin, writeJsonAtomic } from './paths.mjs';
-import { findFfmpegTools, inspectFfmpeg, verifyVideo, probeMedia, filterComplexFile, ffmpegInstallHint, pictureSeek } from './ffmpeg.mjs';
+import { findFfmpegTools, inspectFfmpeg, verifyVideo, probeMedia, filterComplexFile, ffmpegInstallHint, pictureSeek, encoderOptions, encoderChoice, HARDWARE_ENCODERS } from './ffmpeg.mjs';
 import { runProcess } from './process.mjs';
 import { normalizeFinish, normalizeTransform, normalizeTransition, colorFilter, gradeFilter } from './finishing.mjs';
 import { audioRepairChain, SFX } from './polish.mjs';
@@ -39,22 +39,10 @@ function outputPartialPath(output) {
   );
 }
 
-function encoderArguments(capabilities, preview, maxBytes, duration) {
-  const targetKbps = maxBytes ? Math.min(2400, Math.max(180, Math.floor(maxBytes * 0.80 * 8 / duration / 1000 - 128))) : null;
-  if (targetKbps) return ['-c:v', capabilities.nvencReady ? 'h264_nvenc' : 'libx264', '-preset', capabilities.nvencReady ? 'p5' : 'fast',
-    '-b:v', `${targetKbps}k`, '-maxrate', `${targetKbps}k`, '-bufsize', `${targetKbps * 2}k`, '-profile:v', 'high'];
-  if (capabilities.nvencReady) {
-    return [
-      '-c:v', 'h264_nvenc', '-preset', preview ? 'p4' : 'p7', '-tune', 'hq',
-      '-rc', 'vbr', '-cq', preview ? '24' : '18', '-b:v', preview ? '8M' : '30M',
-      '-maxrate', preview ? '16M' : '48M', '-bufsize', preview ? '32M' : '96M',
-      '-spatial-aq', '1', '-temporal-aq', '1', '-profile:v', 'high',
-    ];
-  }
-  if (capabilities.libx264) {
-    return ['-c:v', 'libx264', '-preset', preview ? 'veryfast' : 'slow', '-crf', preview ? '24' : '18', '-profile:v', 'high'];
-  }
-  throw new StudioError('ENCODER_MISSING', 'FFmpeg has no working h264_nvenc or libx264 encoder.');
+function encoderArguments(info, preview, maxBytes, duration) {
+  const kbps = maxBytes ? Math.min(2400, Math.max(180, Math.floor(maxBytes * 0.80 * 8 / duration / 1000 - 128))) : null;
+  if (info.encoder === 'libx264' && !info.capabilities.libx264) throw new StudioError('ENCODER_MISSING', 'FFmpeg has no working hardware encoder and no libx264.');
+  return encoderOptions(info.encoder, { preview, kbps });
 }
 
 import { filterColors } from './render-colors.mjs';
@@ -655,10 +643,11 @@ export async function renderTrailer(plan, {
   const { width, height } = parseResolution(resolution, preview);
   const outputFps = preview ? 30 : Math.max(24, Math.min(120, Number(fps) || 60));
   const ffmpegInfo = await inspectFfmpeg({ smokeTest: !software, tools });
-  if (software) ffmpegInfo.capabilities.nvencReady = false;
+  if (software) { ffmpegInfo.capabilities.nvencReady = false; ffmpegInfo.encoder = 'libx264'; }
   const warnings = [];
   if (software) warnings.push('Software encoding was explicitly chosen for this run; the GPU was not tested or used.');
-  else if (!ffmpegInfo.capabilities.nvencReady) warnings.push(`NVENC not available; software encoder used. ${ffmpegInfo.nvencError ?? ''}`.trim());
+  else if (ffmpegInfo.encoderNote) warnings.push(ffmpegInfo.encoderNote);
+  else if (ffmpegInfo.encoder === 'libx264' && encoderChoice() !== 'software') warnings.push(`NVENC not available; software encoder used. ${ffmpegInfo.nvencError ?? ''}`.trim());
   const caps = ffmpegInfo.capabilities;
   let lutFile = null;
   if (lut) {
@@ -739,7 +728,7 @@ export async function renderTrailer(plan, {
     await fs.mkdir(cache, { recursive: true });
     const stamp = async file => { const st = await fs.stat(file).catch(() => null); return st ? `${st.size}:${Math.round(st.mtimeMs)}` : 'missing'; };
     const contentHash = file => createHash('sha1').update(fsSync.readFileSync(file)).digest('hex').slice(0, 16);
-    const videoArgs = [...encoderArguments(ffmpegInfo.capabilities, preview, maxBytes, total), '-pix_fmt', 'yuv420p'];
+    const videoArgs = [...encoderArguments(ffmpegInfo, preview, maxBytes, total), '-pix_fmt', 'yuv420p'];
     // The key is what FFmpeg is asked to do (temporary text files replaced by their content), so it is the
     // same whenever the segment's pixels and sound would be the same — wherever it sits on the timeline.
     const keyOf = async (segArgs, filterText, tmpFiles) => {
@@ -908,7 +897,7 @@ export async function renderTrailer(plan, {
   args.push(
     '-filter_complex_threads', '2', ...(ffmpegInfo.capabilities.fileOptions === false ? ['-filter_complex_script', filterFile] : ['-/filter_complex', filterFile]),
     ...(segments ? ['-map', '0:v:0', '-c:v', 'copy', '-video_track_timescale', '90000', '-map', '[aout]']
-      : ['-map', '[vout]', '-map', '[aout]', ...encoderArguments(ffmpegInfo.capabilities, preview, maxBytes, plan.actualDuration), '-threads', '4', '-pix_fmt', 'yuv420p']),
+      : ['-map', '[vout]', '-map', '[aout]', ...encoderArguments(ffmpegInfo, preview, maxBytes, plan.actualDuration), '-threads', '4', '-pix_fmt', 'yuv420p']),
     '-c:a', 'aac', '-b:a', maxBytes ? '128k' : preview ? '192k' : '256k',
     '-ar', '48000', '-movflags', '+faststart',
     '-t', outputSeconds.toFixed(3), '-progress', 'pipe:1', '-nostats', partial,
@@ -956,7 +945,7 @@ export async function renderTrailer(plan, {
         + (p.hasAudio ? `[${i}:a:0]aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[x${i}]` : `anullsrc=r=48000:cl=stereo,atrim=duration=${p.duration.toFixed(3)}[x${i}]`));
       const graph = `${chains.join(';')};${order.map((_, i) => `[w${i}][x${i}]`).join('')}concat=n=${order.length}:v=1:a=1[vw][aw]`;
       await runProcess(tools.ffmpeg, [...wrapArgs, '-filter_complex', graph, '-map', '[vw]', '-map', '[aw]',
-        ...encoderArguments(ffmpegInfo.capabilities, preview, maxBytes, order.reduce((t, p) => t + p.duration, 0)),
+        ...encoderArguments(ffmpegInfo, preview, maxBytes, order.reduce((t, p) => t + p.duration, 0)),
         '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', maxBytes ? '128k' : '256k', '-ar', '48000', '-movflags', '+faststart', wrapped], { timeoutMs: 2 * 60 * 60_000 });
       await fs.rm(partial, { force: true });
       await fs.rename(wrapped, partial);
@@ -1010,7 +999,7 @@ export async function renderTrailer(plan, {
     width: verified.video.width,
     height: verified.video.height,
     fps: verified.video.fps,
-    encoder: ffmpegInfo.capabilities.nvencReady ? 'h264_nvenc' : 'libx264',
+    encoder: HARDWARE_ENCODERS[ffmpegInfo.encoder]?.codec ?? 'libx264',
     audioMix: 'normalised-before-gain-v3',
     finishing: finish,
     captionCount: mappedCaptions.length, textCount: textFiles.length, introSeconds, segments: segmentReport ? { count: segmentReport.count, reused: segmentReport.reused, rendered: segmentReport.rendered } : null, captionAnimation: assFile ? captionAnimation : 'none', chapters: chapterList,

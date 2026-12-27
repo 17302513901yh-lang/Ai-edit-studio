@@ -4,7 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { captureManager, listWindowProcesses } from './src/capture.mjs';
-import { inspectFfmpeg } from './src/ffmpeg.mjs';
+import { inspectFfmpeg, hardwareEncoders } from './src/ffmpeg.mjs';
 import { jobManager } from './src/jobs.mjs';
 import { DATA_ROOT, PROJECT_ROOT, StudioError, ensureDataRoot } from './src/paths.mjs';
 import { listProjects, createProject, getProject, projectView, saveProject, analyzeProject, replanProject, exportProject, importFile, serveMedia, silenceProposal, previewFrame,
@@ -156,6 +156,7 @@ async function doctor() {
       status: info.capabilities.nvencReady ? 'ready' : 'software fallback',
       message: info.nvencError,
     },
+    encoder: { ok: true, status: info.encoder, message: info.encoderNote, hardware: await hardwareEncoders(info.tools) },
     windowCapture: {
       ok: info.capabilities.gdigrab,
       status: info.capabilities.gdigrab ? 'ready' : 'missing',
