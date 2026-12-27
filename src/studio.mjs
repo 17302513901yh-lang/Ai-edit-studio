@@ -16,6 +16,7 @@ import { applyOperations, brokenProtection, protectionError, coreClips, diffEdit
 import { analyzeMusicFile, timelineBeats } from './beats.mjs';
 import { reviewEdit, describeTimeline, curvesFor, highlights as findHighlights, hookScore } from '../public/insights.js';
 import { templateOptions } from './templates.mjs';
+import { findHud, insetsFor } from './hud.mjs';
 import { measureRoom, writeDry, DRY_VERSION } from './dereverb.mjs';
 import { explainClips, originOf } from './explain.mjs';
 import { parseTimeline, buildFromTimeline, framesOfTimecode, mediaKey, pathOfUrl } from './timeline-import.mjs';
@@ -1284,6 +1285,27 @@ async function computeReframe(project, { aspect = '9:16', clips: refs = 'all', f
   }
   return results;
 }
+/**
+ * Parts of the footage that stand still over a moving picture (map, score, face cam). hud:"find" only tells where they
+ * are; hud:"apply" puts the ones an upright crop loses on top of it (options.insets).
+ */
+async function hudProject(project, request) {
+  if (!['find', 'apply'].includes(request.hud)) throw new StudioError('INVALID_ARGUMENTS', 'hud: "find" or "apply".');
+  if (!project.plan) throw new StudioError('PLAN_REQUIRED', 'Create an edit first.');
+  const used = new Map(), sources = [];
+  for (const c of project.plan.clips) if (!project.sources[c.sourceIndex]?.still) { const u = used.get(c.sourceIndex); used.set(c.sourceIndex, u ? [Math.min(u[0], c.start), Math.max(u[1], c.end), u[2] + c.end - c.start] : [c.start, c.end, c.end - c.start]); }
+  for (const [sourceIndex, [from, to]] of [...used].sort((a, b) => b[1][2] - a[1][2]).slice(0, 3)) {
+    const s = project.sources[sourceIndex], wide = to - from < 20 ? [Math.max(0, to - 20), Math.min(s.duration, from + 20)] : [from, to]; // a few seconds look still by themselves
+    const found = await findHud(s.file, { from: wide[0], to: wide[1] });
+    sources.push({ sourceIndex, name: s.name, ...found, insets: insetsFor(found.parts, sourceAspect(s), { aspect: ASPECTS[request.aspect ?? '9:16'] }) });
+  }
+  const note = 'Measured: edges that keep their place while the picture moves. It does not know what a part is, so look at it (studio_frame {sourceIndex, time}) before you keep it. still above 0.6 = the camera itself stands still and nothing is reported.';
+  if (request.hud === 'find') return { sources, current: project.options.insets ?? [], note };
+  const several = sources.length > 1, insets = sources.flatMap(s => s.insets.map(i => ({ ...i, ...(several ? { sourceIndex: s.sourceIndex } : {}) }))).slice(0, 3);
+  if (!insets.length) return { sources, applied: 0, note: 'No part of the picture stands still outside the upright crop, so there is nothing to put on top.' };
+  const edit = await editProject(project.id, { revision: request.revision, author: request.author, dryRun: request.dryRun, summary: `On top in 9:16: ${insets.length} part(s) that stand still`, operations: [{ op: 'set_options', options: { insets } }] });
+  return { ...edit, sources, applied: insets.length, insets, note };
+}
 export async function reframeProject(id, request = {}) {
   if (busy) throw new StudioError('ENGINE_BUSY', 'An analysis or render is running. Reframe after it has finished.');
   const project = await getProject(id);
@@ -1291,6 +1313,7 @@ export async function reframeProject(id, request = {}) {
   if (active.has(project.status)) throw new StudioError('PROJECT_BUSY', 'Wait until this production has finished.');
   if (request.revision !== project.revision) throw new StudioError('REVISION_CONFLICT', 'Project changed elsewhere. Fetch the current revision.');
   await validateSourceState(project);
+  if (request.hud !== undefined) return hudProject(project, request);
   const results = await computeReframe(project, request);
   const operations = reframeOperations(results);
   const summary = { aspect: request.aspect ?? '9:16', reframed: operations.length, panning: results.filter(r => r.focus?.pan).length, skipped: results.filter(r => r.skipped).length,

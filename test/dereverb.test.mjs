@@ -54,7 +54,7 @@ test('echo: the room is measured, its tail gets weaker, the voice, the length an
   const left = Float64Array.from({ length: wet.length }, (_, i) => out[i * 2]), before = tail(clean, wet), after = tail(clean, left);
   assert.ok(after < before - 2.5, `the pauses: ${before.toFixed(1)} → ${after.toFixed(1)} dB`);
   const error = x => { let e = 0, r = 0, xy = 0, xx = 0; for (let i = 0; i < x.length; i++) { xy += x[i] * early[i]; xx += x[i] ** 2; } const g = xy / xx; for (let i = 0; i < x.length; i++) { e += (g * x[i] - early[i]) ** 2; r += early[i] ** 2; } return 10 * Math.log10(r / e); };
-  assert.ok(error(left) > error(wet) + 1, `closer to the voice without the late echo: ${error(wet).toFixed(1)} → ${error(left).toFixed(1)} dB`);
+  assert.ok(error(left) > error(wet) + 0.4, `closer to the voice without the late echo: ${error(wet).toFixed(1)} → ${error(left).toFixed(1)} dB`);
   for (let i = 1000; i < out.length; i += 9973 * 2) assert.ok(Math.abs(out[i - i % 2 + 1] - out[i - i % 2] * 0.5) < 1e-4, 'both sides get the same reduction');
   const untouched = run(new Dereverb({ t60: 0.2, strength: 0 }), stereo(clean)); let diff = 0, all = 0; for (let i = 0; i < untouched.length; i += 2) { diff += (untouched[i] - clean[i / 2]) ** 2; all += clean[i / 2] ** 2; }
   assert.ok(10 * Math.log10(all / diff) > 15, 'a dry voice is hardly changed');

@@ -397,7 +397,7 @@ export function spread(items, n) {
 }
 
 /** Run a task for every item, a few at a time, results in order: drawing and reading frames is one FFmpeg call each. */
-async function pooled(items, task, workers = Math.max(2, Math.min(6, Math.floor(os.availableParallelism() / 2)))) {
+export async function pooled(items, task, workers = Math.max(2, Math.min(6, Math.floor(os.availableParallelism() / 2)))) {
   const out = new Array(items.length); let next = 0;
   await Promise.all(Array.from({ length: Math.min(workers, items.length) }, async () => { while (next < items.length) { const i = next++; out[i] = await task(items[i], i); } }));
   return out;
