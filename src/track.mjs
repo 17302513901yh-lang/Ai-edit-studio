@@ -247,7 +247,7 @@ export function framingAt(clip, transform, p, outAspect, { cover = false, path =
   if (transform.framing !== 'fill') return framingMap(a, outAspect, { cover });
   const e = p * p * (3 - 2 * p), mix = (x, y, k) => x + (y - x) * k;
   const f = path ? interpolateKeys(path, p * clip.duration) : null;
-  return framingMap(a, outAspect, { cover: true, zoom: mix(transform.zoom, transform.zoomEnd, p), focusX: f ? f[1] : mix(transform.focusX, transform.focusXEnd, e), focusY: f ? f[2] : mix(transform.focusY, transform.focusYEnd, e) });
+  return framingMap(a, outAspect, { cover: true, zoom: f && f.length > 3 ? f[3] : mix(transform.zoom, transform.zoomEnd, p), focusX: f ? f[1] : mix(transform.focusX, transform.focusXEnd, e), focusY: f ? f[2] : mix(transform.focusY, transform.focusYEnd, e) });
 }
 
 /**

@@ -1,5 +1,8 @@
-# AI Edit Studio — agent- en vibe-editinterface — Director 0.17
+# AI Edit Studio — agent- en vibe-editinterface — Director 0.18
 
+> **Nieuw in 0.18 — camerapunten.** `{op:"set", clip, camera:[[bronseconde, zoom 1–2, focusX, focusY], …]}` beweegt de
+> uitsnede vrij binnen een shot, met een zachte start en stop. `camera:[]` haalt ze weg. Ze vervangen zoom, focus en `follow`.
+>
 > **Nieuw in 0.17 — vakwerk.** `studio_audio_repair {echo:0–1}` haalt galm uit spraak (alleen spraak, hoorbaar in de render).
 > `studio_reframe {hud:"find"|"apply"}` vindt een facecam, kaart of score die stilstaat en zet die bovenop 9:16: kijk eerst
 > naar een beeld. `studio_watch` meldt per harde snede `COLOR_JUMP`, `SAME_VIEW_CUT` en `DIRECTION_CHANGE` als tip.

@@ -5,11 +5,16 @@ opslagpaden, `GAME_TRAILER_STUDIO_*`-instellingen en `Start-Game-Trailer-Studio.
 blijven ongewijzigd werken. CLI en agents accepteren ook een nog draaiende server
 met de oude naam. De GitHub-repository is niet hernoemd.
 
-## Director 0.17 — vakwerk
+## Director 0.18 — camerapunten
 
 De nieuwste versie: 71 tools voor agents (MCP, HTTP/OpenAPI, CLI) en dezelfde functies in de editor. Alles tussen 0.4.1
 en 0.12 (Director-modus, monteren via tekst, geanimeerde ondertitels, lange montages, muziek-engine, story-documenten)
 staat in de Engelse [README](../README.md) en de [changelog](../CHANGELOG.md).
+
+- **Vrij bewegen en zoomen binnen een shot:** zet punten voor zoom en plek, en de camera glijdt ertussen. Ze blijven kloppen
+  na inkorten, splitsen of een andere snelheid, en verborgen gebieden blijven bedekt.
+
+## Director 0.17 — vakwerk
 
 - **Minder galm:** voor een stem in een holle ruimte. Gemeten uit de opname zelf, op deze computer, met dezelfde timing.
 - **Vindt de facecam, kaart of score:** wat stilstaat terwijl de game beweegt, komt met één klik bovenop je 9:16-uitsnede.

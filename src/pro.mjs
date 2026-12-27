@@ -251,10 +251,11 @@ export function regionsForFrame(regions, clips, windows, framing) {
   const out = [];
   clips.forEach((clip, i) => {
     const [ws, we] = windows[i], maps = framing(clip);
-    for (const g of regions) {
-      const start = Math.max(ws, g.start ?? 0), end = Math.min(we, g.end ?? Infinity);
-      if (!(end - start > 0.01)) continue;
-      const rect = mapRegionRect(g, maps.ref, maps.out);
+    // A shot whose framing moves along camera points gives `slices` [{from, to, ref, out}] in seconds of the shot: each is mapped by itself.
+    for (const part of maps.slices ?? [{ from: 0, to: we - ws, ...maps }]) for (const g of regions) {
+      const start = Math.max(ws + part.from, g.start ?? 0), end = Math.min(ws + part.to, we, g.end ?? Infinity);
+      if (!(end - start > 0.001)) continue;
+      const rect = mapRegionRect(g, part.ref, part.out);
       if (rect) out.push({ ...g, ...rect, start, end });
     }
   });

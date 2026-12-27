@@ -9,7 +9,7 @@
 <body>
 <a class="skip" href="#app">Skip to the editor</a>
 <header class="topbar">
-  <a class="brand" href="/" title="Home"><span class="mark" aria-hidden="true">▸</span><span class="brand-name">AI EDIT <b>STUDIO</b></span><small>DIRECTOR 0.17</small></a>
+  <a class="brand" href="/" title="Home"><span class="mark" aria-hidden="true">▸</span><span class="brand-name">AI EDIT <b>STUDIO</b></span><small>DIRECTOR 0.18</small></a>
   <div class="project-bar" id="project-bar" hidden>
     <span id="project-title" class="project-title"></span>
     <span id="revision" class="chip" title="Saved revision"></span>
@@ -163,6 +163,14 @@
             <div class="focus-picker" id="focus-picker" title="Click to set the focus point"><img id="focus-img" alt=""><div id="focus-crop" class="focus-crop"></div><span id="focus-dot" class="focus-dot"></span></div>
             <label class="range-label">Zoom <output id="shot-zoom-out">1.00×</output><input id="shot-zoom" type="range" min="1" max="2" step="0.05"></label>
             <label class="range-label">Zoom at end <small>(Ken Burns)</small> <output id="shot-zoomEnd-out">1.00×</output><input id="shot-zoomEnd" type="range" min="1" max="2" step="0.05"></label>
+            <details id="camera-box" class="brand-box"><summary>Camera points <small>move and zoom inside the shot</small> <output id="camera-count"></output></summary>
+              <p class="help">Put the playhead in the shot and move a slider: that makes a point at the playhead. Between two points the camera moves by itself, and starts and stops softly.</p>
+              <label class="range-label">Zoom <output id="camera-zoom-out"></output><input id="camera-zoom" type="range" min="1" max="2" step="0.01"></label>
+              <label class="range-label">Left – right <output id="camera-x-out"></output><input id="camera-x" type="range" min="0" max="1" step="0.01"></label>
+              <label class="range-label">Up – down <output id="camera-y-out"></output><input id="camera-y" type="range" min="0" max="1" step="0.01"></label>
+              <div id="camera-list" class="overlay-list"></div>
+              <div class="row-actions"><button id="camera-add" class="secondary" type="button">◆ Point at playhead</button><button id="camera-clear" class="ghost danger" type="button">Remove all points</button></div>
+            </details>
             <label class="toggle"><input id="shot-mirror" type="checkbox"> Mirror horizontally <small>(flips text/HUD too)</small></label>
             <div class="row-actions"><button type="button" id="shot-reframe" class="ghost" title="Let the crop follow the motion in this shot (for 9:16)">◎ Follow the action</button><span id="shot-pan" class="muted small"></span></div>
           </fieldset>

@@ -7,7 +7,7 @@ import { findFfmpegTools, inspectFfmpeg, verifyVideo, probeMedia, filterComplexF
 import { runProcess } from './process.mjs';
 import { normalizeFinish, normalizeTransform, normalizeTransition, colorFilter, gradeFilter } from './finishing.mjs';
 import { audioRepairChain, SFX } from './polish.mjs';
-import { overlapOf, normalizeTexts, insetBox } from '../public/edit-ops.js';
+import { overlapOf, normalizeTexts, insetBox, cameraPath } from '../public/edit-ops.js';
 import { normalizeCaptions, mapCaptions, toSrt } from '../public/captions.js';
 import { chapterMarks, chapterMetadata } from './longform.mjs';
 
@@ -130,6 +130,16 @@ export function fixedDrawStyle(kind, text, width, colors = {}, cinematic = false
   if (kind === 'endTitle') return `fontcolor=white:fontsize=${size(28)}:box=1:boxcolor=black@0.55:boxborderw=16:x=(w-text_w)/2:y=h*0.8`;
   return `fontcolor=white:fontsize=${size(26)}:borderw=3:bordercolor=black@0.65:x=${cinematic ? 'w*0.065' : '(w-text_w)/2'}:y=h*${cinematic ? '0.16' : '0.78'}`;
 }
+/**
+ * A camera path in pieces: how the widescreen monitor and this output frame the source in each. An area that was drawn
+ * on the monitor is mapped piece by piece, so it stays on the same place of the frame while the camera moves.
+ */
+function cameraSlices(path, sourceAspect, outAspect = null) {
+  const same = outAspect !== null && Math.abs(outAspect - 16 / 9) < 0.005, state = p => ({ cover: true, zoom: p[3], focusX: p[1], focusY: p[2] }), one = [{ kx: 1, bx: 0, ky: 1, by: 0 }];
+  // the output is the monitor's own shape: the area simply stays where it was drawn
+  if (same) return [{ from: 0, to: path.at(-1)[0] + 1, ref: one, out: one }];
+  return path.slice(1).map((p, i) => ({ from: path[i][0], to: i === path.length - 2 ? p[0] + 1 : p[0], ref: [path[i], p].map(q => framingMap(sourceAspect, 16 / 9, state(q))), out: outAspect === null ? [] : [path[i], p].map(q => framingMap(sourceAspect, outAspect, state(q))) }));
+}
 /** How the widescreen monitor frames a shot, at its start and its end: hidden areas are drawn on that frame. */
 const monitorStates = t => (t.framing === 'fill'
   ? [{ cover: true, zoom: t.zoom, focusX: t.focusX, focusY: t.focusY }, { cover: true, zoom: t.zoomEnd, focusX: t.focusXEnd, focusY: t.focusYEnd }]
@@ -161,7 +171,7 @@ export function buildFilter(plan, {
   const starts = []; { let t = 0; plan.clips.forEach((clip, i) => { t -= i ? overlapOf(plan.clips[i - 1], clip) : 0; starts.push(t); t += clip.duration; }); }
   const frameAt = t => Math.round(t * fps + 1e-6);
   const frames = plan.clips.map((clip, i) => frameAt(starts[i] + clip.duration) - frameAt(starts[i]));
-  const paths = plan.clips.map(clip => { const track = clip.follow && clip.framing === 'fill' ? tracks.find(k => k.id === clip.follow && k.sourceIndex === clip.sourceIndex) : null; return track ? followPath(track, clip, normalizeTransform(clip), width / height) : null; });
+  const paths = plan.clips.map(clip => { const camera = cameraPath(clip); if (camera) return camera; const track = clip.follow && clip.framing === 'fill' ? tracks.find(k => k.id === clip.follow && k.sourceIndex === clip.sourceIndex) : null; return track ? followPath(track, clip, normalizeTransform(clip), width / height) : null; });
   // Stages: "full" = one pass. Long edits: "segment" renders a run of shots with the picture finishing
   // (grade, text, captions, layers, logo) in segment time, keeping its raw sound; "audio" is the finishing
   // pass that mixes the concatenated programme sound (input programAudioInput) while the picture is copied.
@@ -200,7 +210,8 @@ export function buildFilter(plan, {
     const pinned = height > width * 1.1 ? insets.filter(g => g.sourceIndex === undefined || g.sourceIndex === clip.sourceIndex) : [];
     if (pinned.length) { lines.push(`[${videoInput}]split=${pinned.length + 1}[main${index}]${pinned.map((_, k) => `[pin${index}_${k}]`).join('')}`); videoInput = `main${index}`; }
     if (transform.framing === 'fill') {
-      const z0 = transform.zoom, z1 = transform.zoomEnd, zmax = Math.max(z0, z1);
+      const camera = paths[index]?.[0].length > 3 ? paths[index] : null;
+      const z0 = camera ? camera[0][3] : transform.zoom, z1 = camera ? (camera.every(p => p[3] === z0) ? z0 : camera.at(-1)[3] === z0 ? z0 + 1e-9 : camera.at(-1)[3]) : transform.zoomEnd, zmax = camera ? Math.max(...camera.map(p => p[3])) : Math.max(z0, z1);
       // Focus point, optionally panning (eased) from focusX/Y to focusXEnd/YEnd: smart reframe follows the action.
       const pan = (a, b, time) => a === b ? String(a) : `(${a}+(${(b - a).toFixed(4)})*(st(0,clip(${time}/${duration},0,1))*ld(0)*(3-2*ld(0))))`;
       // A shot that follows a tracked subject: the crop glides along the measured path instead of a straight pan.
@@ -213,7 +224,7 @@ export function buildFilter(plan, {
         // Ken Burns: cover-scale to a canvas big enough for the largest zoom, then zoompan animates
         // zoom→zoomEnd over the clip around the focus point (ot = output time, restarts per clip).
         const cw = Math.round(width * zmax / 2) * 2, ch = Math.round(height * zmax / 2) * 2;
-        const zoomExpr = `${z0.toFixed(4)}+(${z1.toFixed(4)}-${z0.toFixed(4)})*min(1,ot/${duration})`;
+        const zoomExpr = camera ? pathExpression(camera.map(p => [p[0], p[3]]), 'ot') : `${z0.toFixed(4)}+(${z1.toFixed(4)}-${z0.toFixed(4)})*min(1,ot/${duration})`;
         lines.push(`[${videoInput}]trim=duration=${duration},fps=${fps},scale=${cw}:${ch}:force_original_aspect_ratio=increase:force_divisible_by=2:flags=lanczos,crop=${cw}:${ch}:x='(iw-ow)*${fx}':y='(ih-oh)*${fy}',zoompan=z='${zoomExpr}':x='(iw-iw/zoom)*${zfx}':y='(ih-ih/zoom)*${zfy}':d=1:s=${width}x${height}:fps=${fps},setsar=1,format=yuv420p,settb=AVTB,setpts=PTS-STARTPTS[vq${index}]`);
       }
     } else if (vertical) {
@@ -232,7 +243,8 @@ export function buildFilter(plan, {
       lines.push(`[pin${index}_${k}]trim=duration=${duration},fps=${fps},settb=AVTB,setpts=PTS-STARTPTS,crop=iw*${g.w}:ih*${g.h}:iw*${gx.toFixed(4)}:ih*${g.y},scale=${w}:${h}:flags=lanczos,setsar=1,format=yuv420p[pic${index}_${k}]`);
       // What is hidden in the edit is hidden here too: areas are mapped onto this part of the picture.
       const from = (Number(timeOffset) || 0) + starts[index], map = { kx: 1 / g.w, bx: -gx / g.w, ky: 1 / g.h, by: -g.y / g.h };
-      const still = regionFilter(regionsForFrame(regions, [clip], [[from, from + clip.duration]], c => ({ ref: monitorStates(transform).map(s => framingMap(Number(c.sourceAspect) || 16 / 9, 16 / 9, s)), out: [map] })),
+      const camera = paths[index]?.[0].length > 3 ? paths[index] : null, seen = Number(clip.sourceAspect) || 16 / 9;
+      const still = regionFilter(regionsForFrame(regions, [clip], [[from, from + clip.duration]], () => (camera ? { slices: cameraSlices(camera, seen).map(s => ({ ...s, out: [map] })) } : { ref: monitorStates(transform).map(s => framingMap(seen, 16 / 9, s)), out: [map] })),
         { input: `pic${index}_${k}`, width: w, height: h, offset: from, duration: clip.duration, prefix: `pr${index}_${k}_` });
       const moving = movingRegionFilter(trackedRegions(tracks, [clip], [[from, from + clip.duration]], () => map), { input: still.output, width: w, height: h, offset: from, duration: clip.duration, prefix: `pm${index}_${k}_` });
       lines.push(...still.lines, ...moving.lines, `[vq${index}${k ? `_${k}` : ''}][${moving.output}]overlay=x=${Math.round(box.x * width)}:y=${Math.round(box.y * height)}:eof_action=repeat[vq${index}_${k + 1}]`);
@@ -351,6 +363,7 @@ export function buildFilter(plan, {
     const mapped = regionsForFrame(regions, plan.clips, plan.clips.map((c, i) => [offset + starts[i], offset + starts[i] + c.duration]), clip => {
       const t = normalizeTransform(clip), a = Number(clip.sourceAspect) || 16 / 9;
       const path = paths[plan.clips.indexOf(clip)];
+      if (path?.[0].length > 3) return { slices: cameraSlices(path, a, aspect) };
       const outStates = t.framing === 'fill' ? (path ? path.map(p => ({ cover: true, zoom: t.zoom + (t.zoomEnd - t.zoom) * Math.min(1, p[0] / clip.duration), focusX: p[1], focusY: p[2] })) : states(t)) : [{ cover: Boolean(fill) && !vertical }];
       return { ref: states(t).map(s => framingMap(a, 16 / 9, s)), out: outStates.map(s => framingMap(a, aspect, s)) };
     });

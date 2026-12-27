@@ -211,7 +211,7 @@ function bindWords() {
 function renderShotPan() {
   const out = $('shot-pan'); if (!out) return;
   const clip = ctx.state.clips.find(c => ctx.state.selection.has(c.id));
-  out.textContent = clip?.focusXEnd !== undefined || clip?.focusYEnd !== undefined
+  out.textContent = clip?.camera?.length ? '' : clip?.focusXEnd !== undefined || clip?.focusYEnd !== undefined
     ? t('pans {a} → {b}', { a: `${Math.round((clip.focusX ?? 0.5) * 100)}%`, b: `${Math.round((clip.focusXEnd ?? clip.focusX ?? 0.5) * 100)}%` }) : '';
 }
 async function reframe(body) {

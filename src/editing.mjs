@@ -6,7 +6,7 @@ import { StudioError } from './paths.mjs';
 import { buildTrailerPlan } from './planner.mjs';
 import { normalizeFinish, normalizeTransform, normalizeTransition, normalizeColor } from './finishing.mjs';
 import { normalizeCaptions } from '../public/captions.js';
-import { newClipId, LIMITS, overlapOf, normalizeTexts, normalizeOverlays, normalizeSections } from '../public/edit-ops.js';
+import { newClipId, LIMITS, overlapOf, normalizeTexts, normalizeOverlays, normalizeSections, normalizeCamera } from '../public/edit-ops.js';
 
 export const EXPORT_PRESETS = Object.freeze({
   hd: { name: '720p', resolution: '1280x720', fps: 60 },
@@ -162,6 +162,11 @@ export function validateCaptionSources(captions, sources) {
   });
 }
 
+/** The camera points of a clip row, checked; a row without a crop has none. */
+function cameraOf(row, index) {
+  if (!Array.isArray(row.camera) || !row.camera.length || row.framing !== 'fill') return {};
+  try { return { camera: normalizeCamera(row.camera) }; } catch (e) { throw new StudioError('INVALID_CLIP', `Clip ${index + 1}: ${e.message}`); }
+}
 /** Only indices of already registered media are accepted, never arbitrary paths. */
 export function validateClips(rows, sources) {
   if (!Array.isArray(rows) || rows.length < 1 || rows.length > LIMITS.clips) {
@@ -191,7 +196,7 @@ export function validateClips(rows, sources) {
       id, label: text(row.label, 60),
       ...normalizeTransform(row), ...normalizeTransition(index === 0 ? {} : row), ...normalizeColor(row),
       sourceIndex, source: source.file, sourceName: path.basename(source.file),
-      start, end, duration, speed, gain, sourceDuration: end - start, hasAudio: Boolean(source.hasAudio), ...(audioShift && index ? { audioShift } : {}), ...(stabilize ? { stabilize } : {}), ...(row.locked === true ? { locked: true } : {}), ...(typeof row.follow === 'string' && /^[a-z0-9]{1,24}$/.test(row.follow) && row.framing === 'fill' ? { follow: row.follow } : {}),
+      start, end, duration, speed, gain, sourceDuration: end - start, hasAudio: Boolean(source.hasAudio), ...(audioShift && index ? { audioShift } : {}), ...(stabilize ? { stabilize } : {}), ...(row.locked === true ? { locked: true } : {}), ...(typeof row.follow === 'string' && /^[a-z0-9]{1,24}$/.test(row.follow) && row.framing === 'fill' ? { follow: row.follow } : {}), ...cameraOf(row, index),
       timelineStart: timeline, order: index + 1,
     };
     clip.overlap = index === 0 ? 0 : overlapOf(clips[index - 1], clip);

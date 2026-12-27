@@ -12,7 +12,7 @@ import { quietRanges, BUILTIN_LUTS, cubeText, validateCube, autoTarget, colorCor
 import { runProcess, runInJob, jobSignal } from './process.mjs';
 import { proposeSilenceCuts } from './silence.mjs';
 import { normalizeOptions, validateClips, proposeEdit, EXPORT_PRESETS, DEFAULT_EXPORT_FORMATS, MAX_EXPORT_FORMATS, validateCaptionSources, validateOverlaySources, previewShape } from './editing.mjs';
-import { applyOperations, brokenProtection, protectionError, coreClips, diffEdits, EditError, LIMITS, layout, clipAt, interpolateKeys, overlapOf } from '../public/edit-ops.js';
+import { applyOperations, brokenProtection, protectionError, coreClips, diffEdits, EditError, LIMITS, layout, clipAt, interpolateKeys, overlapOf, cameraPath } from '../public/edit-ops.js';
 import { analyzeMusicFile, timelineBeats } from './beats.mjs';
 import { reviewEdit, describeTimeline, curvesFor, highlights as findHighlights, hookScore } from '../public/insights.js';
 import { templateOptions } from './templates.mjs';
@@ -2816,7 +2816,7 @@ export async function trackProject(id, request = {}) {
     const at = Number(request.at);
     if (!Number.isFinite(at) || at < 0 || at >= project.plan.actualDuration) throw new StudioError('INVALID_ARGUMENTS', `at: a timeline second inside the edit (0–${project.plan.actualDuration.toFixed(2)}), or sourceIndex + time.`);
     const hit = clipAt(project.plan.clips, at); sourceIndex = hit.clip.sourceIndex; moment = hit.sourceTime; shots = [hit.clip];
-    const c = { ...hit.clip, sourceAspect: sourceAspect(project.sources[sourceIndex]) }, m = framingAt(c, normalizeTransform(c), (moment - c.start) / (c.end - c.start), 16 / 9);
+    const c = { ...hit.clip, sourceAspect: sourceAspect(project.sources[sourceIndex]) }, m = framingAt(c, normalizeTransform(c), (moment - c.start) / (c.end - c.start), 16 / 9, { path: cameraPath({ ...c, duration: (c.end - c.start) / (c.speed || 1) }) });
     box = { x: (box.x - m.bx) / m.kx, y: (box.y - m.by) / m.ky, w: box.w / m.kx, h: box.h / m.ky };
     if (c.mirror) box.x = 1 - box.x - box.w;
   }

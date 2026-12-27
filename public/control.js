@@ -1,7 +1,7 @@
 // Director 0.15: stop and resume a job, protect shots, follow a subject, open a timeline of another editor, and
 // merge a copy back. Every action is the same engine call an agent makes.
 import { t } from './i18n.js';
-import { formatTime, trackedAt, clipAt, framingMap, INSET_POSITIONS } from './edit-ops.js';
+import { formatTime, trackedAt, clipAt, framingMap, INSET_POSITIONS, cameraAt } from './edit-ops.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text !== undefined) node.textContent = text; return node; };
@@ -91,7 +91,7 @@ export function insetFromRegion(index) {
   const { state } = ctx, g = state.options.regions?.[index], hit = clipAt(state.clips, state.playhead); if (!g || !hit || ctx.busy()) return;
   const insets = state.options.insets ?? []; if (insets.length >= 3) return ctx.toast(t('At most 3 parts on top.'));
   const v = state.project.sources[hit.clip.sourceIndex]?.video, c = hit.clip, r3 = n => Math.round(n * 1000) / 1000, cut = n => Math.max(0, Math.min(1, n));
-  const m = framingMap(v?.width > 0 && v?.height > 0 ? v.width / v.height : 16 / 9, 16 / 9, c.framing === 'fill' ? { cover: true, zoom: c.zoom ?? 1, focusX: c.focusX ?? 0.5, focusY: c.focusY ?? 0.5 } : {});
+  const m = framingMap(v?.width > 0 && v?.height > 0 ? v.width / v.height : 16 / 9, 16 / 9, c.framing === 'fill' ? { cover: true, ...cameraAt(c, hit.sourceTime) } : {});
   let x0 = cut((g.x - m.bx) / m.kx), x1 = cut((g.x + g.w - m.bx) / m.kx); const y0 = cut((g.y - m.by) / m.ky), y1 = cut((g.y + g.h - m.by) / m.ky);
   if (c.mirror) [x0, x1] = [1 - x1, 1 - x0];
   if (x1 - x0 < 0.02 || y1 - y0 < 0.02) return ctx.toast(t('The outline is outside the picture.'));
@@ -119,6 +119,34 @@ function renderInsets() {
     size.onchange = () => set(rows.map((r, k) => (k === index ? { ...r, size: Number(size.value) / 100 } : r)), t('On top in 9:16'));
     acts.append(where, size, button('×', 'ghost danger', () => set(rows.filter((_, k) => k !== index), t('Removed')), t('Remove')));
     row.append(el('div', 'muted small', `▣ ${t('On top in 9:16')} · ${Math.round(g.w * 100)} × ${Math.round(g.h * 100)} %`), acts); return row;
+  }));
+}
+
+// ------------------------------------------------------------------ camera points
+const cameraShot = () => { const { state } = ctx; return state.selection.size === 1 ? state.clips.find(c => state.selection.has(c.id)) : null; };
+/** The footage second under the playhead, when the playhead is in the selected shot; else the start of that shot. */
+function cameraSecond(clip) { const hit = clipAt(ctx.state.clips, ctx.state.playhead); return hit?.clip.id === clip.id ? Math.round(hit.sourceTime * 1000) / 1000 : null; }
+const cameraValues = () => [Number($('camera-zoom').value), Number($('camera-x').value), Number($('camera-y').value)];
+function setCamera(clip, camera, label) { ctx.edit([{ op: 'set', clip: clip.id, camera }], label); }
+function cameraPoint() {
+  const clip = cameraShot(); if (!clip || ctx.busy()) return;
+  const at = cameraSecond(clip); if (at === null) return ctx.toast(t('Put the playhead in the selected shot first.'));
+  const points = (clip.camera ?? []).filter(p => Math.abs(p[0] - at) >= 0.1); if (points.length >= 40) return ctx.toast(t('At most 40 points per shot.'));
+  setCamera(clip, [...points, [at, ...cameraValues()]].sort((a, b) => a[0] - b[0]), t('Camera point'));
+}
+export function renderCamera() {
+  const box = $('camera-box'); if (!box || !ctx) return; const clip = cameraShot(), points = clip?.camera ?? [];
+  $('camera-count').textContent = points.length ? String(points.length) : ''; $('camera-clear').hidden = !points.length;
+  for (const id of ['camera-zoom', 'camera-x', 'camera-y', 'camera-add']) $(id).disabled = !clip || ctx.busy();
+  if (!clip) { $('camera-list').replaceChildren(); return; }
+  const at = cameraSecond(clip), now = cameraAt(clip, at ?? clip.start);
+  for (const [id, value, text] of [['camera-zoom', now.zoom, `${now.zoom.toFixed(2)}×`], ['camera-x', now.focusX, `${Math.round(now.focusX * 100)}%`], ['camera-y', now.focusY, `${Math.round(now.focusY * 100)}%`]]) { if (document.activeElement !== $(id) || !$(id).matches(':active')) $(id).value = String(value); $(`${id}-out`).textContent = text; }
+  const key = JSON.stringify([clip.id, clip.start, clip.speed, points, ctx.busy()]); if ($('camera-list').dataset.key === key) return; $('camera-list').dataset.key = key;
+  const row = ctx.rowOf(clip.id);
+  $('camera-list').replaceChildren(...points.map((p, i) => {
+    const line = el('div', 'overlay-row memory-row'), when = row.timelineStart + (p[0] - clip.start) / (clip.speed || 1), inside = p[0] >= clip.start - 0.001 && p[0] <= clip.end + 0.001;
+    const go = button(`◆ ${inside ? formatTime(when, 1) : t('outside the shot')} · ${p[1].toFixed(2)}×`, 'ghost', () => ctx.seek(Math.min(when, row.timelineEnd - 0.02)), t('Go to this point')); go.disabled = !inside;
+    line.append(go, button('×', 'ghost danger', () => setCamera(clip, points.filter((_, k) => k !== i), t('Camera point removed')), t('Remove'))); return line;
   }));
 }
 
@@ -207,14 +235,16 @@ function renderCopies() {
 }
 
 /** The controls of the selected shot: redrawn on every selection, not only when the project changes. */
-export function renderShotControls() { if (ctx) { renderLock(); renderWhy(); } }
-export function renderControl() { renderJob(); renderLock(); renderTracks(); renderInsets(); renderWhy(); renderTrackBoxes(ctx.state.playhead); }
+export function renderShotControls() { if (ctx) { renderLock(); renderWhy(); renderCamera(); } }
+export function renderControl() { renderJob(); renderLock(); renderTracks(); renderInsets(); renderWhy(); renderCamera(); renderTrackBoxes(ctx.state.playhead); }
 export function resetControl() { S.copies = null; S.merge = null; S.report = null; renderCopies(); renderImportReport(); }
 export function onTabControl(tab) { if (tab === 'history') loadCopies(); }
 export function initControl(context) {
   ctx = context;
   $('job-stop').onclick = stopJob; $('job-resume').onclick = resumeJob;
   $('shot-locked').onchange = toggleLock; $('shot-why').onclick = why; $('hud-find').onclick = findHud;
+  $('camera-add').onclick = cameraPoint; $('camera-clear').onclick = () => { const clip = cameraShot(); if (clip) setCamera(clip, [], t('Camera points removed')); };
+  for (const id of ['camera-zoom', 'camera-x', 'camera-y']) { $(id).onchange = cameraPoint; $(id).oninput = () => { $(`${id}-out`).textContent = id === 'camera-zoom' ? `${Number($(id).value).toFixed(2)}×` : `${Math.round(Number($(id).value) * 100)}%`; }; }
   $('copy-make').onclick = makeCopy;
   for (const id of ['welcome-timeline', 'create-timeline']) $(id).onclick = () => { $('create-dialog').close(); $('timeline-message').textContent = ''; $('timeline-dialog').showModal(); };
   $('timeline-form').onsubmit = openTimeline;

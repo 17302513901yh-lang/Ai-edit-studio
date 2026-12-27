@@ -9,7 +9,7 @@ import { StudioError, writeJsonAtomic } from './paths.mjs';
 import { findFfmpegTools, inspectFfmpeg, pictureSeek } from './ffmpeg.mjs';
 import { runProcess, endWithJob } from './process.mjs';
 import { filterColors } from './render.mjs';
-import { layout, totalDuration, sectionSpans, interpolateKeys } from '../public/edit-ops.js';
+import { layout, totalDuration, sectionSpans, interpolateKeys, cameraAt } from '../public/edit-ops.js';
 import { curvesFor, clipEnergy } from '../public/insights.js';
 import { mapCaptions, toSrt, toVtt } from '../public/captions.js';
 import { maskText, censorSet, normalizeRegions, regionFilter, mapRegionRect, framingMap, sourceAspect } from './pro.mjs';
@@ -230,7 +230,7 @@ export function stillRegions({ clip, regions, source, width, height, focusX = 0.
   if (!clip || !regions?.length) return [];
   const t = clip.stillTimeline ?? clip.timelineStart;
   const transform = normalizeTransform(clip), a = sourceAspect(source);
-  const states = transform.framing === 'fill'
+  const states = clip.camera?.length && transform.framing === 'fill' ? [{ cover: true, ...cameraAt(clip, clip.start + Math.max(0, t - clip.timelineStart) * (clip.speed || 1)) }] : transform.framing === 'fill'
     ? [{ cover: true, zoom: transform.zoom, focusX: transform.focusX, focusY: transform.focusY }, { cover: true, zoom: transform.zoomEnd, focusX: transform.focusXEnd, focusY: transform.focusYEnd }]
     : [{ cover: false }];
   const ref = states.map(st => framingMap(a, 16 / 9, st)), outMap = [framingMap(a, width / height, { cover: true, focusX, focusY })];
