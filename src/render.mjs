@@ -511,6 +511,11 @@ const SEGMENT_VERSION = 'seg-v2';
  * accurate-seek trim no longer drops the frames between the keyframe and the in-point), which showed the
  * wrong footage in 0.5–0.7. Measured without it: 1440p60 with dips to black stays around 600 MB.
  */
+function pushSound(args, clip, w) {
+  // soundFile: a cleaned copy of (a part of) the recording's sound, from second soundStart of the recording.
+  const from = Math.max(0, w.aStart), seek = clip.soundFile ? Math.max(0, from - (clip.soundStart ?? 0)) : from;
+  args.push('-protocol_whitelist', 'file,pipe', '-vn', '-ss', seek.toFixed(3), '-t', (w.aEnd - from).toFixed(3), '-i', clip.soundFile ?? clip.source);
+}
 function pushClipInputs(args, clips, outputFps) {
   const windows = audioWindows(clips), videoInputs = [], audioInputs = [];
   const count = () => args.filter(x => x === '-i').length;
@@ -523,7 +528,7 @@ function pushClipInputs(args, clips, outputFps) {
     if (clip.hasAudio && !still) {
       audioInputs.push(count());
       const w = windows[i];
-      args.push('-protocol_whitelist', 'file,pipe', '-vn', '-ss', Math.max(0, w.aStart).toFixed(3), '-t', (w.aEnd - Math.max(0, w.aStart)).toFixed(3), '-i', clip.source);
+      pushSound(args, clip, w);
     } else audioInputs.push(videoInputs[i]);
   }
   return { videoInputs, audioInputs };
@@ -1046,7 +1051,7 @@ export async function renderStems(plan, {
   plan.clips.forEach((clip, i) => {
     if (!clip.hasAudio || /\.(png|jpe?g|webp)$/i.test(clip.source)) { audioInputs.push(0); return; }
     audioInputs.push(args.filter(x => x === '-i').length);
-    args.push('-protocol_whitelist', 'file,pipe', '-vn', '-ss', Math.max(0, windows[i].aStart).toFixed(3), '-t', (windows[i].aEnd - Math.max(0, windows[i].aStart)).toFixed(3), '-i', clip.source);
+    pushSound(args, clip, windows[i]);
   });
   if (!args.includes('-i')) args.push('-f', 'lavfi', '-t', '0.1', '-i', 'anullsrc=r=48000:cl=stereo');
   const graph1 = path.join(tmpRoot, 'programme-filter.txt');

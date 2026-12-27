@@ -8,7 +8,7 @@ import { DATA_ROOT, StudioError, ensureDataRoot, safeResolveWithin, writeJsonAto
 import { analyzeFiles } from './analyze.mjs';
 import { probeMedia, probeAudio, probeStill, findFfmpegTools, pictureSeek } from './ffmpeg.mjs';
 import { renderTrailer, renderStems, ensureSfxLibrary, filterPath, PREVIEW_SIZES, audioWindows } from './render.mjs';
-import { quietRanges, BUILTIN_LUTS, cubeText, validateCube, autoTarget, colorCorrection, averageStats, musicFitPlan, SFX, autoSfx, normalizeSfx, audioRepairAdvice, normalizeAudioRepair, levelMatch, emphasisTimes, autoBrollPlan } from './polish.mjs';
+import { quietRanges, BUILTIN_LUTS, cubeText, validateCube, autoTarget, colorCorrection, averageStats, musicFitPlan, SFX, autoSfx, normalizeSfx, audioRepairAdvice, echoAdvice, normalizeAudioRepair, levelMatch, emphasisTimes, autoBrollPlan } from './polish.mjs';
 import { runProcess, runInJob, jobSignal } from './process.mjs';
 import { proposeSilenceCuts } from './silence.mjs';
 import { normalizeOptions, validateClips, proposeEdit, EXPORT_PRESETS, DEFAULT_EXPORT_FORMATS, MAX_EXPORT_FORMATS, validateCaptionSources, validateOverlaySources, previewShape } from './editing.mjs';
@@ -16,6 +16,7 @@ import { applyOperations, brokenProtection, protectionError, coreClips, diffEdit
 import { analyzeMusicFile, timelineBeats } from './beats.mjs';
 import { reviewEdit, describeTimeline, curvesFor, highlights as findHighlights, hookScore } from '../public/insights.js';
 import { templateOptions } from './templates.mjs';
+import { measureRoom, writeDry, DRY_VERSION } from './dereverb.mjs';
 import { explainClips, originOf } from './explain.mjs';
 import { parseTimeline, buildFromTimeline, framesOfTimecode, mediaKey, pathOfUrl } from './timeline-import.mjs';
 import { mergeEdits } from './merge.mjs';
@@ -437,11 +438,12 @@ async function renderFormats(current, formats, preview, previewFormat = 'landsca
   let plan = override?.plan ?? validateClips(current.plan.clips, current.sources);
   const options = override?.options ?? current.options;
   plan = await withStabilization(current, plan);
+  const echo = await withoutEcho(current, plan, options); plan = echo.plan;
   // Each shot knows the shape of its source: redaction regions are mapped through the framing of every format.
   plan = { ...plan, clips: plan.clips.map(c => ({ ...c, sourceAspect: sourceAspect(current.sources[c.sourceIndex]) })) };
   await ensureDataRoot(3 * 1024 ** 3);
   const results = [];
-  current.warnings = [...current.sources.flatMap(s => s.featureWarnings ?? []), ...(current.plan.warnings ?? [])];
+  current.warnings = [...current.sources.flatMap(s => s.featureWarnings ?? []), ...(current.plan.warnings ?? []), ...echo.warnings];
   const brand = current.options.brand ? await readBrandSnapshot(current.options.brand) : null;
   for (let i = 0; i < formats.length; i++) {
     const format = formats[i];
@@ -2139,6 +2141,40 @@ async function measureShake(project, clip, caps) {
   } catch (e) { await fs.rm(path.join(dir, name), { force: true }).catch(() => {}); throw new StudioError('STABILIZE_FAILED', `Shake analysis failed: ${e.message}`, { cause: e }); }
   return file;
 }
+/** The room of a recording (reverberation time), measured once per file. */
+async function roomOf(source) {
+  const st = await fs.stat(source.file), key = `${DRY_VERSION}|${st.size}|${st.mtimeMs}`;
+  if (source.room?.key !== key) source.room = { key, ...(await measureRoom(source.file)) };
+  return source.room;
+}
+/**
+ * Echo reduction (audioRepair.echo): shots play a cleaned copy of their recording's sound, kept in the project folder.
+ * Recordings over half an hour are cleaned only from the first to the last second the edit uses.
+ */
+async function withoutEcho(project, plan, options) {
+  const strength = options.audioRepair?.echo ?? 0, warnings = [];
+  if (!(strength > 0)) return { plan, warnings };
+  const windows = audioWindows(plan.clips), used = new Map();
+  plan.clips.forEach((c, i) => { const s = project.sources[c.sourceIndex]; if (!c.hasAudio || s?.still) return; const u = used.get(c.sourceIndex) ?? [Infinity, 0]; used.set(c.sourceIndex, [Math.min(u[0], windows[i].aStart), Math.max(u[1], windows[i].aEnd)]); });
+  const dir = path.join(folder(project.id), 'dry'), dry = new Map();
+  for (const [index, range] of used) {
+    const source = project.sources[index], room = await roomOf(source);
+    if (room.t60 === null) { warnings.push(`Echo in ${source.name} was left as it is: too few words or sounds stop clearly enough to measure the room.`); continue; }
+    if (room.t60 < 0.25) continue; // nothing to take out
+    const part = source.duration > 1800, start = part ? Math.max(0, Math.floor(range[0]) - 2) : 0, seconds = part ? Math.ceil(range[1]) + 2 - start : null;
+    const name = `source-${index}-${createHash('sha1').update(JSON.stringify([source.file, room.key, room.t60, strength, start, seconds])).digest('hex').slice(0, 12)}.wav`, out = path.join(dir, name);
+    if (!fsSync.existsSync(out)) {
+      project.message = `Taking the echo out of ${source.name}…`; await fs.mkdir(dir, { recursive: true });
+      const partial = path.join(dir, `${name}.${randomUUID()}.partial`);
+      try { await writeDry(source.file, partial, { t60: room.t60, strength, start, seconds, duration: seconds ?? source.duration, onProgress: p => { project.progress = Math.round(20 * p); } }); await fs.rename(partial, out); }
+      catch (e) { await fs.rm(partial, { force: true }).catch(() => {}); throw e; }
+      // One cleaned copy per recording is enough: older settings are made again when they are asked for.
+      for (const old of await fs.readdir(dir)) if (old.startsWith(`source-${index}-`) && old !== name) await fs.rm(path.join(dir, old), { force: true }).catch(() => {});
+    }
+    dry.set(index, { soundFile: out, soundStart: start });
+  }
+  return { plan: { ...plan, clips: plan.clips.map(c => ({ ...c, ...(c.hasAudio ? dry.get(c.sourceIndex) : {}) })) }, warnings };
+}
 async function withStabilization(project, plan) {
   if (!plan.clips.some(c => c.stabilize > 0)) return plan;
   const { inspectFfmpeg } = await import('./ffmpeg.mjs');
@@ -2308,19 +2344,20 @@ export async function audioRepairProject(id, request = {}) {
       // Narrow bands: mains hum is a sharp line at 50 or 60 Hz; the reference is the average of 40 and 75 Hz.
       const band = async f => (await astatsOf(s.file, `bandpass=f=${f}:width_type=q:w=30,bandpass=f=${f}:width_type=q:w=30`, seconds)).rms;
       const bands = { 50: await band(50), 60: await band(60), ref: ((await band(40)) + (await band(75))) / 2 };
+      const room = await roomOf(s), speech = Boolean(project.transcripts?.[i]);
       const advice = audioRepairAdvice({ bands, peak: overall.peak, clipped: overall.peakCount, noiseFloor: overall.noiseFloor });
-      rows.push({ sourceIndex: i, name: s.name, rmsDb: overall.rms, peakDb: overall.peak, noiseFloorDb: overall.noiseFloor, humDb: { 50: bands[50], 60: bands[60], reference: bands.ref }, advice });
+      rows.push({ sourceIndex: i, name: s.name, rmsDb: overall.rms, peakDb: overall.peak, noiseFloorDb: overall.noiseFloor, humDb: { 50: bands[50], 60: bands[60], reference: bands.ref }, roomSeconds: room.t60, ...(echoAdvice(room.t60) ? { echo: echoAdvice(room.t60) } : {}), advice: { ...advice, echo: speech ? echoAdvice(room.t60) : 0 } });
     }
-    const suggestion = normalizeAudioRepair({ hum: rows.map(r => r.advice.hum).find(Boolean) ?? 0, declip: rows.some(r => r.advice.declip), declick: false, denoise: Math.max(0, ...rows.map(r => r.advice.denoise)) });
+    const suggestion = normalizeAudioRepair({ hum: rows.map(r => r.advice.hum).find(Boolean) ?? 0, declip: rows.some(r => r.advice.declip), declick: false, denoise: Math.max(0, ...rows.map(r => r.advice.denoise)), echo: Math.max(0, ...rows.map(r => r.advice.echo)) });
     const levels = project.plan ? levelMatch(project.plan.clips, project.sources) : [];
     return { sources: rows, suggestion, levelShots: levels, current: project.options.audioRepair ?? null,
-      note: 'Measured on the first 2 minutes of each recording. Apply with {action:"apply", auto:true} or choose hum/declick/declip/denoise yourself; levelShots evens out shot loudness.' };
+      note: 'Measured on the first 2 minutes of each recording. Apply with {action:"apply", auto:true} or choose hum/declick/declip/denoise/echo yourself; levelShots evens out shot loudness. roomSeconds is how long the room keeps sounding; `echo` is advice for speech only (auto uses it when there is a transcript).' };
   }
   if (!['apply', 'off'].includes(action)) throw new StudioError('INVALID_ARGUMENTS', 'action: analyze, apply or off.');
   let repair = null;
   if (action === 'apply') {
     const base = request.auto ? (await audioRepairProject(id, { action: 'analyze' })).suggestion ?? {} : {};
-    try { repair = normalizeAudioRepair({ ...base, ...Object.fromEntries(['hum', 'declick', 'declip', 'denoise'].filter(k => request[k] !== undefined).map(k => [k, request[k]])) }); }
+    try { repair = normalizeAudioRepair({ ...base, ...Object.fromEntries(['hum', 'declick', 'declip', 'denoise', 'echo'].filter(k => request[k] !== undefined).map(k => [k, request[k]])) }); }
     catch (e) { throw new StudioError('INVALID_AUDIO', e.message); }
   }
   const operations = [{ op: 'set_options', options: { audioRepair: repair } }];
@@ -2330,7 +2367,7 @@ export async function audioRepairProject(id, request = {}) {
     for (const g of gains.slice(0, 98)) operations.push({ op: 'set', clip: g.clip, gain: g.gain });
     levelled = Math.min(98, gains.length);
   }
-  const what = repair ? [repair.hum && `${repair.hum} Hz hum`, repair.declick && 'clicks', repair.declip && 'clipping', repair.denoise && `noise ${Math.round(repair.denoise * 100)}%`].filter(Boolean).join(', ') : 'off';
+  const what = repair ? [repair.hum && `${repair.hum} Hz hum`, repair.declick && 'clicks', repair.declip && 'clipping', repair.denoise && `noise ${Math.round(repair.denoise * 100)}%`, repair.echo && `echo ${Math.round(repair.echo * 100)}%`].filter(Boolean).join(', ') : 'off';
   const edit = await editProject(id, { revision: request.revision, author: request.author, dryRun: request.dryRun, summary: `Audio repair: ${what}${levelled ? `; levelled ${levelled} shot(s)` : ''}`, operations });
   return { ...edit, audioRepair: repair, levelled };
 }
