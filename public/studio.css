@@ -387,3 +387,5 @@ button.tiny{padding:2px 6px;font-size:11px;min-height:0}
 .stage-tracks{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:hidden}.stage-tracks i{position:absolute;border:1.5px solid #ffd84d;border-radius:3px;backdrop-filter:blur(9px)}.stage-tracks i.box,.stage-tracks i.none{backdrop-filter:none}.stage-tracks i.none{border-style:dotted}.stage-tracks i.pixelate{backdrop-filter:blur(5px) contrast(1.15)}
 .track-row .warn{color:#ffcf70}.merge-box{border:1px solid var(--edge);border-radius:6px;padding:8px;margin-top:6px}.merge-item{display:grid;gap:4px;margin:8px 0;font-size:12px}
 .why-line{display:block;margin-top:3px}
+.scopes{display:flex;gap:8px;margin:8px 0}.scopes canvas{background:#0a0d0e;border:1px solid var(--edge);border-radius:4px;min-width:0;height:120px}.scopes #scope-wave{flex:1;width:100%}
+.memory-row{display:flex;justify-content:space-between;align-items:center;gap:8px}

@@ -139,8 +139,9 @@ function fitToBudget(rows, budget) {
 export function buildAutoEdit({ sources, options = {}, goal = {}, beats = [], transcripts = {} }) {
   const platform = PLATFORMS[goal.platform ?? 'shorts'];
   if (!platform) throw new Error(`Unknown platform. Choose ${Object.keys(PLATFORMS).join(', ')}.`);
-  const pace = PACES[goal.pace ?? platform.pace];
-  if (!pace) throw new Error('pace: calm, balanced or punchy.');
+  const basePace = PACES[goal.pace ?? platform.pace];
+  if (!basePace) throw new Error('pace: calm, balanced or punchy.');
+  const scale = Number(goal.paceScale) || 1, pace = scale === 1 ? basePace : { ...basePace, shot: basePace.shot * scale, min: basePace.min * scale, max: basePace.max * scale };
   const keep = goal.keep ?? platform.keep;
   if (!['highlights', 'story', 'most'].includes(keep)) throw new Error('keep: highlights, story or most.');
   if (!sources.some(s => !s.still && s.motion?.length)) throw new Error('Analyze the sources first.');
@@ -231,7 +232,7 @@ export function buildAutoEdit({ sources, options = {}, goal = {}, beats = [], tr
   });
 
   // 4. Options: platform look, titles, captions from transcripts.
-  const patch = { ...platform.options, duration: Math.max(5, Math.round(totalDuration(clips))), style: pace === PACES.punchy ? 'action' : 'flight', template: '' };
+  const patch = { ...platform.options, ...(goal.preferred ?? {}), duration: Math.max(5, Math.round(totalDuration(clips))), style: basePace === PACES.punchy ? 'action' : 'flight', template: '' };
   if (goal.title !== undefined) patch.title = String(goal.title).slice(0, 100);
   if (goal.cta !== undefined) patch.endTitle = String(goal.cta).slice(0, 100);
   if (goal.label !== undefined) patch.label = String(goal.label).slice(0, 70);

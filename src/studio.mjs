@@ -16,6 +16,7 @@ import { applyOperations, brokenProtection, protectionError, coreClips, diffEdit
 import { analyzeMusicFile, timelineBeats } from './beats.mjs';
 import { reviewEdit, describeTimeline, curvesFor, highlights as findHighlights, hookScore } from '../public/insights.js';
 import { templateOptions } from './templates.mjs';
+import { emptyTaste, normalizeTaste, startOf, addNote, learned, learnedEverywhere, forget, TASTE_KEYS } from './taste.mjs';
 import { framesAroundCuts, continuityIssues } from './continuity.mjs';
 import { findHud, insetsFor } from './hud.mjs';
 import { measureRoom, writeDry, DRY_VERSION } from './dereverb.mjs';
@@ -428,7 +429,7 @@ export async function exportProject(id, request = {}, resumedFrom) {
   }
   if (request.previewFormat !== undefined && !Object.hasOwn(PREVIEW_SIZES, request.previewFormat)) throw new StudioError('INVALID_EXPORT', `previewFormat: ${Object.keys(PREVIEW_SIZES).join(', ')}.`);
   if (request.queue === true && (busy || queue.length)) return enqueue('export', project, request);
-  return operation(id, preview ? 'previewing' : 'rendering', current => renderFormats(current, formats, preview, request.previewFormat), request.revision,
+  return operation(id, preview ? 'previewing' : 'rendering', async current => { await renderFormats(current, formats, preview, request.previewFormat); if (!preview) await noteTaste(current); }, request.revision,
     { kind: 'export', request: { formats, preview, previewFormat: request.previewFormat }, resumedFrom });
 }
 
@@ -794,6 +795,7 @@ export async function mergeProject(id, request = {}) {
     // From now on this version is the common starting point, in both directions.
     copy.branchOf = { ...copy.branchOf, revision: parent.revision, base: copy === other ? { project: 'copy', revision: copy.revision } : { project: 'parent', revision: parent.revision } };
     await persist(copy);
+    const picked = project.autoEdit?.variantProjects?.find(v => v.projectId === other.id); if (picked && request.prefer === 'theirs') await noteTaste(project, picked.label);
     return { ...edit, ...report, merged: true, undo: { tool: 'studio_restore', arguments: { projectId: id, revision: project.revision, toRevision: request.revision ?? project.revision - 1 } } };
   } catch (e) { project.sources = before; for (const f of extra) await fs.rm(f, { force: true }).catch(() => {}); throw e; }
 }
@@ -989,6 +991,31 @@ export { filmstripFile };
 const STYLE_KEYS = ['look', 'lookStrength', 'exposure', 'fadeIn', 'fadeOut', 'duckMusic', 'reduceRumble', 'sourceChannel', 'gameGain', 'musicGain',
   'label', 'endTitle', 'logo', 'captionStyle', 'captionPosition', 'masterFormat', 'exportVertical', 'exportShare', 'exportSquare', 'exportPortrait', 'style', 'duration', 'finaleSeconds'];
 const styleSlug = name => String(name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+// ---------------------------------------------------------------- editing memory (taste.mjs): off until it is turned on
+const tasteFile = () => path.join(ROOT, 'editing-memory.json');
+const readTaste = async () => normalizeTaste(await readJson(tasteFile()).catch(() => null));
+const averageShot = clips => clips.reduce((s, c) => s + (c.end - c.start) / (c.speed || 1), 0) / Math.max(1, clips.length);
+async function writeTaste(taste) { await fs.mkdir(ROOT, { recursive: true }); await writeJsonAtomic(tasteFile(), taste); }
+/** A finished render of an edit that began as an auto-edit says what the person kept. A failure here never fails a render. */
+async function noteTaste(project, version = null) {
+  try {
+    const start = project.autoEdit?.startedFrom; if (!start || !project.plan) return;
+    const taste = await readTaste(); if (!taste.enabled) return;
+    await writeTaste(addNote(taste, { project: project.id, start, options: project.options, averageShot: averageShot(project.plan.clips), version }));
+  } catch { /* the edit matters more than the note */ }
+}
+export async function editingMemory(request = {}) {
+  let taste = await readTaste();
+  if (request.set !== undefined) {
+    if (!['on', 'off', 'clear'].includes(request.set)) throw new StudioError('INVALID_ARGUMENTS', 'set: on, off or clear.');
+    if (request.set === 'clear') { taste = { ...emptyTaste(), enabled: taste.enabled }; await writeTaste(taste); } else { taste = { ...taste, enabled: request.set === 'on' }; await writeTaste(taste); }
+  }
+  if (request.forget !== undefined) { const next = forget(taste, request.forget); if (!next) throw new StudioError('INVALID_ARGUMENTS', `forget: pace, version, ${TASTE_KEYS.join(', ')} (or platform:key).`); taste = next; await writeTaste(taste); }
+  const versions = {}; for (const n of taste.notes) if (n.version) versions[n.version] = (versions[n.version] ?? 0) + 1;
+  return { enabled: taste.enabled, edits: taste.notes.length, learned: learnedEverywhere(taste), versionsChosen: versions, file: tasteFile(),
+    note: taste.enabled ? 'A preference needs three finished edits that mostly agree. Auto-edit then starts from it and says so in its steps; what you ask for in a call always wins.' : 'Off: nothing is stored or used. {set:"on"} starts it; it stays on this computer.' };
+}
+
 const stylesRoot = () => path.join(ROOT, 'styles');
 export async function listStyles() {
   await fs.mkdir(stylesRoot(), { recursive: true });
@@ -1346,7 +1373,9 @@ export async function autoEditProject(id, request = {}) {
     project.message = 'Auto-edit: choosing the best moments…'; project.progress = 60;
     const transcripts = await loadTranscripts(project);
     let built;
-    const goal = { platform: request.platform ?? 'shorts', duration: request.duration, pace: request.pace, keep: request.keep, hook: request.hook, hookText: request.hookText,
+    const taste = await readTaste(), known = taste.enabled ? learned(taste, request.platform ?? 'shorts').filter(x => x.key !== 'pace' || !request.pace) : [], paceScale = known.find(x => x.key === 'pace')?.value ?? 1;
+    if (known.length) steps.push(`from your editing memory: ${known.map(x => `${x.key === 'pace' ? x.meaning : `${x.key} ${x.value}`} (${x.times} of ${x.of} edits)`).join(', ')}`);
+    const goal = { paceScale, preferred: Object.fromEntries(known.filter(x => x.key !== 'pace').map(x => [x.key, x.value])), platform: request.platform ?? 'shorts', duration: request.duration, pace: request.pace, keep: request.keep, hook: request.hook, hookText: request.hookText,
       title: request.title, cta: request.cta, label: request.label, transitions: request.transitions, beatSync: request.beatSync };
     try {
       built = buildAutoEdit({ sources: project.sources, options: project.options, beats, transcripts, goal });
@@ -1399,7 +1428,9 @@ export async function autoEditProject(id, request = {}) {
       }
       comparison = { rows, best: bestPer(rows), note: rows.length > 1 ? 'Measurements of pace and technique, not of taste: watch the versions (studio_compare puts two side by side). Take one over with studio_merge_edits {projectId, from:<version>, prefer:"theirs"}.' : 'No version differed enough from this edit (the footage leaves no other choice).' };
     }
-    project.autoEdit = { ...built.report, steps: [...steps, ...built.report.steps], variants: built.variants.map(v => ({ label: v.label, hook: v.hook, moment: v.moment })), variantProjects, ...(comparison ? { comparison } : {}), revision: project.revision, at: new Date().toISOString() };
+    const brandKeys = request.brand ? Object.keys(brandOptions(await getBrand(request.brand))) : [];
+    const startedFrom = startOf({ platform: request.platform ?? 'shorts', options: project.options, averageShot: averageShot(project.plan.clips), paceScale, fixed: brandKeys });
+    project.autoEdit = { ...built.report, startedFrom, steps: [...steps, ...built.report.steps], variants: built.variants.map(v => ({ label: v.label, hook: v.hook, moment: v.moment })), variantProjects, ...(comparison ? { comparison } : {}), revision: project.revision, at: new Date().toISOString() };
     await persist(project);
     if (request.render || request.preview) {
       project.status = request.preview ? 'previewing' : 'rendering';

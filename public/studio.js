@@ -13,6 +13,7 @@ import { initDirector08, render08, onTab08, reset08 } from './director08.js';
 import { initDirector09, render09, onTab09 } from './director09.js';
 import { initMusic, renderMusic, onTabMusic } from './music.js';
 import { initControl, renderControl, renderShotControls, renderJob, renderTrackBoxes, resetControl, onTabControl, toggleLock } from './control.js';
+import { initCraft, onTabCraft } from './craft.js';
 import { initWatch, renderWatch, onTabWatch, resetWatch } from './watch.js';
 
 const $ = id => document.getElementById(id);
@@ -827,6 +828,7 @@ function switchTab(side, tab) {
   const panel = document.querySelector(`.${side}`);
   $$('.tabs button', panel).forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.tab-body', panel).forEach(b => { b.hidden = b.dataset.panel !== tab; });
+  onTabCraft(tab);
   if (tab === 'history' || tab === 'agent') loadHistory();
   if (tab === 'agent') { $('agent-config').textContent = agentConfig($$('#agent-client .active')[0]?.dataset.client); }
   onTab(tab); onTab07(tab); onTab08(tab); onTab09(tab); onTabMusic(tab); onTabWatch(tab); onTabControl(tab);
@@ -1089,6 +1091,7 @@ initDirector07({ state, api, endpoint, toast, status, save, acceptProject, rende
   sources, peekSource, refreshList, openProject: id => openProject(id), pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initDirector09({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, history, snapshot, fillOptions, updateChrome, conflict, busy, edit, setOption, upload,
   pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
+initCraft({ player, api, toast });
 initControl({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, conflict, busy, edit, refreshList, fillOptions, loadHistory: () => loadHistory(), openProject: id => openProject(id), pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initWatch({ state, api, endpoint, toast, status, save, acceptProject, renderAll, statusView, seek, conflict, busy, edit, pollSoon: () => { if (!poll.running) { clearTimeout(poll.timer); poll(); } } });
 initMusic({ state, api, endpoint, toast, save, acceptProject, renderAll, statusView, history, snapshot, fillOptions, updateChrome, conflict, busy });

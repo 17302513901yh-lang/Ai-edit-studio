@@ -18,6 +18,19 @@ Set up every agent app at once: `node cli.mjs install` (see INSTALL.md). The ser
 the hidden daemon when needed; HTTP callers start it with `node server.mjs` or the start script.
 Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your name on every revision.
 
+## New in 0.17 — craft (71 tools)
+
+- `studio_audio_repair {action:"analyze"}` also returns `roomSeconds` and, for a hollow room, `echo` (advice for speech). Apply with
+  `{action:"apply", revision, echo:0.5}`. Only for speech: do not use it on music or game sound. `auto:true` uses it only when
+  the source has a transcript. The effect is in renders, not in the live monitor.
+- `studio_reframe {projectId, revision, hud:"find"}` lists parts that stand still over moving footage; `hud:"apply"` puts the ones
+  the 9:16 crop loses on top (`options.insets`). It does not know what a part is: look at a frame before you keep it.
+- `studio_watch` adds tips per hard cut: `COLOR_JUMP` (same view, other colour), `SAME_VIEW_CUT` (the picture hops) and
+  `DIRECTION_CHANGE` (movement turns around). Often intended: judge them, do not fix them blindly.
+- `studio_style {action:"memory"}` shows what was learned from the user's edits. It is off by default: **ask before
+  `set:"on"`**. When it is on, auto-edit names the preferences it used in `autoEdit.steps`; arguments you pass win.
+- `studio_doctor` → `encoder` (used now) and `hardware` (tried on this computer). The user can set `AI_EDIT_STUDIO_ENCODER`.
+
 ## New in 0.16 — evidence (71 tools)
 
 - `studio_timeline {projectId, explain:true}` adds `why` to every clip: `by` (revision, author, summary), `rule` (the rule an

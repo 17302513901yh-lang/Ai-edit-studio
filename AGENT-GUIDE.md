@@ -1,5 +1,10 @@
-# AI Edit Studio — agent- en vibe-editinterface — Director 0.16
+# AI Edit Studio — agent- en vibe-editinterface — Director 0.17
 
+> **Nieuw in 0.17 — vakwerk.** `studio_audio_repair {echo:0–1}` haalt galm uit spraak (alleen spraak, hoorbaar in de render).
+> `studio_reframe {hud:"find"|"apply"}` vindt een facecam, kaart of score die stilstaat en zet die bovenop 9:16: kijk eerst
+> naar een beeld. `studio_watch` meldt per harde snede `COLOR_JUMP`, `SAME_VIEW_CUT` en `DIRECTION_CHANGE` als tip.
+> `studio_style {action:"memory"}` is het montagegeheugen: standaard uit, vraag het de gebruiker vóór `set:"on"`.
+>
 > **Nieuw in 0.16 — bewijs.** `studio_timeline {explain:true}` geeft per shot `why`: wie het maakte, welke regel het koos en
 > wat er gemeten is (wat ontbreekt is niet bekend: zeg dat dan). `studio_auto_edit {variants:true}` maakt hooguit twee
 > versies met een andere volgorde, ander tempo of andere opening, met dezelfde metingen in `autoEdit.comparison`; de
