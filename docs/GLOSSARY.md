@@ -100,9 +100,8 @@ HDR recordings from phones and cameras are handled for you, and you can
 ## J-cut
 
 The sound of the next [shot](#shot) starts before its picture appears, so you
-hear a person a moment before you see them. **In the studio:** drag the start
-of the sound earlier than the start of its picture on the
-[timeline](#timeline). The opposite is an [L-cut](#l-cut).
+hear a person a moment before you see them. **In the studio:** select the
+second shot and move the Sound cut slider in the Shot tab towards J. The opposite is an [L-cut](#l-cut).
 
 ## Keyframe
 
@@ -115,8 +114,8 @@ studio fills in the movement between two keyframes by itself.
 
 The picture changes to the next [shot](#shot) while the sound of the previous
 shot keeps playing, so you still hear a person after you stop seeing them.
-**In the studio:** drag the end of the sound later than the end of its picture
-on the [timeline](#timeline). The opposite is a [J-cut](#j-cut).
+**In the studio:** select the second shot and move the Sound cut slider in the
+Shot tab towards L. The opposite is a [J-cut](#j-cut).
 
 ## Look
 
@@ -184,14 +183,14 @@ on the main track of the [timeline](#timeline).
 ## Slip
 
 Moving which part of a recording a [clip](#clip) shows, without moving the
-clip or changing its length. **In the studio:** slip a clip to start a little
-earlier or later in the same recording while its neighbours stay put.
+clip or changing its length. **In the studio:** hold Alt and drag a clip
+to start earlier or later in the same recording while its neighbours stay put.
 
 ## Speed ramp
 
 Changing the speed of a [shot](#shot) smoothly, for example normal speed,
-then slow motion, then normal again. **In the studio:** add speed points to a
-clip on the [timeline](#timeline).
+then slow motion, then normal again. **In the studio:** press Speed ramp in
+the Shot tab, or ask your agent for the speeds you want.
 
 ## Timeline
 
