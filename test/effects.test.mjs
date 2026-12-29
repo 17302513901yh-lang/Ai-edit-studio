@@ -20,7 +20,7 @@ const { renderTrailer } = await import('../src/render.mjs');
 const { normalizeOptions, validateClips } = await import('../src/editing.mjs');
 const { NL } = await import('../public/i18n.js');
 const studio = await import('../src/studio.mjs');
-const { callAgentTool } = await import('../src/agent-tools.mjs');
+const { agentTools, callAgentTool } = await import('../src/agent-tools.mjs');
 const { findFfmpegTools } = await import('../src/ffmpeg.mjs');
 const tools = (() => { try { return findFfmpegTools(); } catch { return {}; } })();
 const skip = tools.ffmpeg ? false : 'FFmpeg is not installed';
@@ -77,6 +77,32 @@ test('operations add, change, reorder and remove layers', () => {
   assert.equal(op({ op: 'update_effect', id: 'y', effect: { amount: 0.5 } })[0].keys, undefined);
   assert.deepEqual(op({ op: 'remove_effect', id: 'y' }).map(e => e.id), ['x']);
   assert.throws(() => op({ op: 'update_effect', id: 'nope', effect: {} }), e => e.code === 'EFFECT_NOT_FOUND');
+});
+
+test('add_effect presets point to studio_effects and list available looks', () => {
+  const editTool = agentTools.find(tool => tool.name === 'studio_edit');
+  const operationSchema = editTool.inputSchema.properties.operations.items;
+  assert.equal(operationSchema.properties.preset.type, 'string');
+
+  const add = preset => applyOperations(
+    { clips: [clip('a', 0, 6)], options: {} },
+    [{ op: 'add_effect', preset }],
+    { sources: [{ duration: 30 }] }
+  );
+
+  assert.throws(() => add('golden-hour'), error => {
+    assert.equal(error.code, 'USE_STUDIO_EFFECTS');
+    assert.ok(error.message.includes('studio_effects {projectId:"<projectId>", revision:<revision>, action:"preset", preset:"golden-hour"}'));
+    return true;
+  });
+
+  assert.throws(() => add('golden-hr'), error => {
+    assert.equal(error.code, 'USE_STUDIO_EFFECTS');
+    assert.ok(error.message.includes('Unknown look "golden-hr"'));
+    assert.ok(error.message.includes(Object.keys(E.EFFECT_PRESETS).join(', ')));
+    assert.ok(error.message.includes('studio_effects {projectId:"<projectId>", revision:<revision>, action:"preset", preset:"<look>"}'));
+    return true;
+  });
 });
 
 test('grade: neutral settings change nothing, sliders and colour families do what they say', () => {

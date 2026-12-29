@@ -2,7 +2,7 @@
 // The timeline is gapless: every clip follows the previous one, so trims ripple.
 // Clips reference ORIGINAL source time; timeline time is derived.
 
-import { MAX_EFFECTS, carryEffects, normalizeEffect, normalizeEffects, normalizeGrade } from './effects.js';
+import { EFFECT_PRESETS, MAX_EFFECTS, carryEffects, normalizeEffect, normalizeEffects, normalizeGrade } from './effects.js';
 
 // `captions` is one line per second of the longest edit: a viewer cannot read more
 // than one cue per second, so a 20-minute edit (`editSeconds`) never needs more
@@ -679,6 +679,19 @@ export function applyOperation(state, operation, context = {}) {
       break;
     }
     case 'add_effect': {
+      if (operation.preset !== undefined) {
+        const preset = String(operation.preset).trim();
+        if (Object.hasOwn(EFFECT_PRESETS, preset)) {
+          throw new EditError(
+            `Use studio_effects {projectId:"<projectId>", revision:<revision>, action:"preset", preset:"${preset}"} to apply this look.`,
+            'USE_STUDIO_EFFECTS'
+          );
+        }
+        throw new EditError(
+          `Unknown look "${preset.slice(0, 80)}". Available looks: ${Object.keys(EFFECT_PRESETS).join(', ')}. Use studio_effects {projectId:"<projectId>", revision:<revision>, action:"preset", preset:"<look>"} with one of those names.`,
+          'USE_STUDIO_EFFECTS'
+        );
+      }
       const effects = [...(options.effects ?? [])], given = operation.effect ?? {};
       if (effects.length >= MAX_EFFECTS) throw new EditError(`At most ${MAX_EFFECTS} effects.`, 'INVALID_EFFECT');
       const effect = normalizeEffect(given.clip === undefined || given.clip === null || given.clip === '' ? given : { ...given, clip: clips[at(given.clip)].id }, effects.length);
