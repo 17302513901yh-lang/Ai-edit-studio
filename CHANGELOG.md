@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **[A glossary](docs/GLOSSARY.md)** explains 32 editing words in plain language, with where to find each one in the studio. Thanks to
+  @sapeya-dev for writing it.
+
 ## 0.22.0 — free, all of it, true colours and HDR10 (73 tools)
 
 - **Everything is free.** The one part that needed a paid account, online music by ElevenLabs, is gone: `studio_music` has no
