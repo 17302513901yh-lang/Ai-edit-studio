@@ -3,6 +3,20 @@
 The highlights per version, newest first. The [README](../README.md) has the newest one, and every change is in the
 [CHANGELOG](../CHANGELOG.md).
 
+## 0.21 — the app
+
+- **A free app for Windows and Mac** — FFmpeg inside, nothing else to install. Your clips stay where they are.
+- **An assistant next to the timeline** — on a free model on your computer, or the Claude Code or key you already have. Every
+  answer that changes the edit can be undone with one click.
+- **Your agents connected with one click** — Claude Code, Codex, Claude Desktop and Cursor.
+
+## 0.20 — edits inside edits
+
+- **Nested edits** — turn shots into one clip that is a project of its own, or put a whole project in another one. Change the inside and
+  every video that uses it follows, framed again for 9:16.
+- **HDR in and out** — footage of phones and cameras goes straight in; export in real 10-bit HDR when you want it.
+- **Moving masks**, and thumbnails with the colour of the edit.
+
 ## 0.19 — colour and effects
 
 - **Effect layers** — 21 effects and 17 looks on a shot, a stretch or the whole edit, with keys, fades and masks.
