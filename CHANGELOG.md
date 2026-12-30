@@ -7,6 +7,8 @@
 - **[Try the studio without your own footage](docs/TRY-IT.md):** make three short test clips and edit them. Thanks to @PhysBY.
 - **Clearer errors for agents:** a call without a tool name says what arrived and shows a correct call, thanks to @PhysBY, and `add_marker`
   names the right field, thanks to @17302513901yh-lang.
+- **Fixed: a tracked subject that went behind something** could be reported as visible all the time, with the box on the edge of what hid it.
+  Tracking now says that it was hidden. Check a cover over a face yourself before you publish it.
 
 ## 0.22.1 — the first download with the Windows and Mac apps (73 tools)
 

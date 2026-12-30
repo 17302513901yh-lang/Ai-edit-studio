@@ -23,10 +23,10 @@ const ff = args => { const r = spawnSync(tools.ffmpeg, ['-v', 'error', '-y', ...
 const PW = 120, PH = 80, at = t => [200 + 100 * t + 60 * Math.sin(2 * t), 280 + 90 * Math.sin(1.3 * t)];
 const boxAt = t => { const [x, y] = at(t); return { x: x / 1280, y: y / 720, w: PW / 1280, h: PH / 720 }; };
 let clipFile;
-function subject(name = 'subject', extra = '') {
+function subject(name = 'subject', extra = '', crf = 16) {
   const file = path.join(root, `${name}.mp4`);
   ff(['-f', 'lavfi', '-i', 'mandelbrot=s=1280x720:r=30:maxiter=80', '-f', 'lavfi', '-i', `color=c=0xff00ff:s=${PW}x${PH}:r=30,drawbox=x=12:y=10:w=26:h=26:color=white:t=fill,drawbox=x=70:y=44:w=38:h=24:color=black:t=fill,drawbox=x=52:y=8:w=10:h=60:color=0x8800aa:t=fill`,
-    '-f', 'lavfi', '-i', 'sine=frequency=300', '-filter_complex', `[0]hue=s=0[g];[g][1]overlay=x='200+100*t+60*sin(2*t)':y='280+90*sin(1.3*t)'${extra}[v]`, '-map', '[v]', '-map', '2:a', '-t', '8', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-c:a', 'aac', file]);
+    '-f', 'lavfi', '-i', 'sine=frequency=300', '-filter_complex', `[0]hue=s=0[g];[g][1]overlay=x='200+100*t+60*sin(2*t)':y='280+90*sin(1.3*t)'${extra}[v]`, '-map', '[v]', '-map', '2:a', '-t', '8', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-c:a', 'aac', file]);
   return file;
 }
 /** Per frame of a render: how much of the subject's magenta is in the picture and where its middle is. */
@@ -100,11 +100,14 @@ test('the tracker stays on the subject, sees a hidden stretch, and refuses what 
     assert.ok(Math.hypot((x + w / 2 - b.x - b.w / 2) * 1280, (y + h / 2 - b.y - b.h / 2) * 720) < 12, `off at ${t.toFixed(1)} s`);
   }
   // a wall in front of it for a while
-  const walled = subject('walled', "[m];[m]drawbox=x=440:y=0:w=230:h=720:color=0x334455:t=fill");
-  const hidden = trackBox(await decodeTrackFrames(walled, 0, 8, { box: boxAt(0.4) }), boxAt(0.4), 6);
-  assert.ok(hidden.lost.length >= 1, `the hidden stretch is reported: ${JSON.stringify({ ...hidden, keys: hidden.keys.map(k => k.slice(0, 2)) })}`);
-  const [, x, , w] = interpolateKeys(hidden.keys, 7), b = boxAt(7);
-  assert.ok(Math.abs((x + w / 2 - b.x - b.w / 2) * 1280) < 14, 'found again behind the wall');
+  // (at crf 17 the walk back from where it reappears used to settle on the edge of the wall)
+  for (const crf of [16, 17]) {
+    const walled = subject(`walled${crf}`, "[m];[m]drawbox=x=440:y=0:w=230:h=720:color=0x334455:t=fill", crf);
+    const hidden = trackBox(await decodeTrackFrames(walled, 0, 8, { box: boxAt(0.4) }), boxAt(0.4), 6);
+    assert.ok(hidden.lost.length >= 1, `the hidden stretch is reported: ${JSON.stringify({ ...hidden, keys: hidden.keys.map(k => k.slice(0, 2)) })}`);
+    const [, x, , w] = interpolateKeys(hidden.keys, 7), b = boxAt(7);
+    assert.ok(Math.abs((x + w / 2 - b.x - b.w / 2) * 1280) < 14, 'found again behind the wall');
+  }
   const flat = path.join(root, 'flat.mp4'); ff(['-f', 'lavfi', '-i', 'color=c=gray:s=640x360:r=30:d=1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', flat]);
   const plain = await decodeTrackFrames(flat, 0, 1);
   assert.throws(() => trackBox(plain, { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, 3), { code: 'TRACK_PLAIN' });
