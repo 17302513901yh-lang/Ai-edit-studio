@@ -132,6 +132,7 @@ export const SFX = Object.freeze({
   riser: { name: 'Riser', seconds: 1.8, graph: "aevalsrc='0.35*sin(2*PI*(180+520*t*t)*t)*pow(t/1.8,2)':d=1.8:s=48000" },
   click: { name: 'Click', seconds: 0.08, graph: "aevalsrc='0.7*sin(2*PI*2400*t)*exp(-90*t)':d=0.08:s=48000" },
   drop: { name: 'Drop', seconds: 0.9, graph: "aevalsrc='0.6*sin(2*PI*(900*exp(-4*t)+60)*t)*exp(-3*t)':d=0.9:s=48000" },
+  shutter: { name: 'Shutter', seconds: 0.2, graph: "aevalsrc='0.85*tanh(3*((2*random(0)-1)*(0.6*between(t,0.004,1)*exp(-45*(t-0.004))+0.9*between(t,0.06,1)*exp(-90*(t-0.06)))+0.3*between(t,0.06,1)*exp(-80*(t-0.06))*sin(2*PI*1500*(t-0.06))))':d=0.2:s=48000,highpass=f=900,lowpass=f=11000,afade=t=out:st=0.14:d=0.06" },
 });
 export function normalizeSfx(rows = []) {
   if (!Array.isArray(rows) || rows.length > 300) throw new Error('At most 300 sound effects.');
