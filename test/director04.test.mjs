@@ -68,6 +68,17 @@ test('markers and set_options live in options', () => {
   assert.deepEqual(s.options.markers.map(m => m.time), [2, 5]); assert.equal(s.options.title, 'X');
   assert.equal(applyOperation(s, { op: 'remove_marker', index: 0 }, { sources }).options.markers.length, 1);
 });
+test('a natural but wrong field name is named in the error, so an agent learns the right one (#284)', () => {
+  assert.throws(() => run([{ op: 'add_marker', at: 4 }]), /Operation 1 \(add_marker\): add_marker needs time \(timeline seconds\), not at\./);
+  assert.throws(() => run([{ op: 'remove_marker', time: 5 }]), /remove_marker needs index .*not time\./);
+  assert.throws(() => run([{ op: 'remove_marker', at: 5 }]), /remove_marker needs index .*not at\./);
+  assert.throws(() => run([{ op: 'move', clip: 'a', at: 1 }]), /move needs to .*not at\./);
+  // the right fields keep working as before, and no other message changes
+  const s = run([{ op: 'add_marker', time: 4, label: 'drop' }, { op: 'move', clip: 'a', to: 2 }]);
+  assert.equal(s.options.markers[0].time, 4);
+  assert.equal(s.clips.at(-1).id, 'a');
+  assert.throws(() => run([{ op: 'add_marker' }]), /Operation 1 \(add_marker\): time: invalid value undefined\./);
+});
 test('beat sync moves cut points onto beats within reach and keeps clips valid', () => {
   const beats = Array.from({ length: 40 }, (_, i) => i * 0.5 + 0.2);
   const { clips, moved } = beatSync(base().clips, beats, { sources, maxShift: 0.35 });

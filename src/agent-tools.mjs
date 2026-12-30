@@ -112,7 +112,7 @@ export const OPERATION_GUIDE = {
   replace: '{op:"replace", clips:[clip objects]} — whole edit',
   beat_sync: '{op:"beat_sync", every?:1|2|4, maxShift?:0.35, mode?:"nearest"|"shorten"} — move cuts onto music beats (needs options.music)',
   set_options: '{op:"set_options", options:{...}} — merged with saved options',
-  add_marker: '{op:"add_marker", time, label?, color?}', remove_marker: '{op:"remove_marker", index}',
+  add_marker: '{op:"add_marker", time (timeline seconds; not at), label?, color?}', remove_marker: '{op:"remove_marker", index (0-based position in options.markers), ...}',
   punch_in: '{op:"punch_in", clip|clips|"all", seconds?:2 | times?:[timeline s] | (beats), every?:2, zoom?:1.15, focusX?, focusY?} — jump-zoom style: split at beats, every N s or given times, and alternate a tighter crop',
   speed_ramp: '{op:"speed_ramp", clip, from:1, to:0.5, steps:4} — stepped speed ramp (the shot is split into steps with interpolated speed)',
   add_overlay: '{op:"add_overlay", sourceIndex, start, end (SOURCE s), at (TIMELINE s), mode:"full"|"pip"|"split", position?:"top-right"|… (split: "left"|"right"|"top"|"bottom"), size?:0.32, gain?:0, fade?, key?:"green"|"blue"|"#rrggbb", keySimilarity?:0.3, keyBlend?:0.08, opacity?, blend?:"screen"|"multiply"|"overlay"|…, and for pip x?, y? (its middle, 0–1), rotate? (degrees), keys?:[[second of the layer, x, y, size, opacity?], …] to move it} — B-roll cutaway over the edit (main sound continues), picture-in-picture, or a split screen (the layer takes one half, the centre of the edit the other); key removes a green/blue screen',

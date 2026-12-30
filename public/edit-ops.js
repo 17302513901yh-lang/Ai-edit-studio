@@ -482,6 +482,7 @@ export function applyOperation(state, operation, context = {}) {
     }
     case 'move': {
       const from = at(operation.clip);
+      if (operation.to === undefined && operation.at !== undefined) throw new EditError('move needs to (the 0-based position to move the clip to), not at.');
       const to = num(operation.to, 'to', 0, clips.length - 1);
       if (!Number.isInteger(to)) throw new EditError('to: use a whole-number index.');
       const [c] = clips.splice(from, 1); clips.splice(to, 0, c);
@@ -645,6 +646,7 @@ export function applyOperation(state, operation, context = {}) {
       break;
     }
     case 'add_marker': {
+      if (operation.time === undefined && operation.at !== undefined) throw new EditError('add_marker needs time (timeline seconds), not at.');
       const markers = [...(options.markers ?? [])];
       if (markers.length >= LIMITS.markers) throw new EditError(`At most ${LIMITS.markers} markers.`);
       markers.push({ time: round(num(operation.time, 'time', 0, LIMITS.editSeconds)), label: SETTABLE.label(operation.label ?? '') , color: ['yellow', 'red', 'green', 'blue'].includes(operation.color) ? operation.color : 'yellow' });
@@ -673,6 +675,7 @@ export function applyOperation(state, operation, context = {}) {
       break;
     }
     case 'remove_marker': {
+      if (operation.index === undefined && (operation.time !== undefined || operation.at !== undefined)) throw new EditError(`remove_marker needs index (the marker's 0-based position in options.markers), not ${operation.time !== undefined ? 'time' : 'at'}.`);
       const markers = [...(options.markers ?? [])];
       const i = num(operation.index, 'index', 0, markers.length - 1);
       markers.splice(i, 1); options.markers = markers;
