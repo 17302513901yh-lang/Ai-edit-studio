@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.23.0 — two new looks, a camera shutter and a first try without footage (73 tools)
+
+- **Two new looks: `horror` and `security-cam`,** in the Effects tab and for agents. `amount` makes the whole look weaker. Thanks to @PhysBY.
+- **A `shutter` sound,** a short camera click for photo moments and freeze frames. Thanks to @PhysBY.
+- **[Try the studio without your own footage](docs/TRY-IT.md):** make three short test clips and edit them. Thanks to @PhysBY.
+- **Clearer errors for agents:** a call without a tool name says what arrived and shows a correct call, thanks to @PhysBY, and `add_marker`
+  names the right field, thanks to @17302513901yh-lang.
+
 ## 0.22.1 — the first download with the Windows and Mac apps (73 tools)
 
 - **The apps for Windows and Mac are in the download now.** Building them on GitHub took several tries, so 0.21.0 and 0.22.0 came out on
