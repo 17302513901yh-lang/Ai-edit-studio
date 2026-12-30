@@ -50,6 +50,8 @@ ai-edit-studio install      # data folder + connects Claude Code, Codex, Claude 
 ai-edit-studio serve        # opens the editor on http://127.0.0.1:32146
 ```
 
+No footage yet? [Try the studio without your own footage](docs/TRY-IT.md): make three short test clips and edit them.
+
 More ways to install are [further down](#install-and-start-windows-beta).
 
 ## Why agents do well here
