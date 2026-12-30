@@ -131,6 +131,12 @@ test('every look builds valid layers; hits need moments', () => {
   assert.equal(many.length, 3); assert.ok(many.every(e => e.keys.length <= E.MAX_EFFECT_KEYS));
 });
 
+test('horror: amount scales the colour and the dark corners together', () => {
+  const strength = amount => E.presetEffects('horror', { at: 0, end: 4, ...(amount === undefined ? {} : { amount }) }).map(e => [e.type, e.amount]);
+  assert.deepEqual(strength(), [['grade', 1], ['vignette', 0.6]]);
+  assert.deepEqual(strength(0.5), [['grade', 0.5], ['vignette', 0.3]]);
+});
+
 test('a layer only costs time where it does something', () => {
   assert.deepEqual(activeSpans([[0, 0.5]], 0, 10), [[0, 10]]);
   assert.deepEqual(activeSpans([[0, 0], [2, 0], [2.1, 1], [2.4, 0], [6, 0], [6.1, 1], [6.4, 0]], 0, 10), [[2, 2.4], [6, 6.4]]);
