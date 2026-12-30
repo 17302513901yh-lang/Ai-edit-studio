@@ -87,7 +87,7 @@ const operation = object({
   side: choice(['start', 'end']), by: number(-S, S), sourceIndex: SRC, index: { type: 'integer', minimum: 0, maximum: LIMITS.clips },
   speed: number(0.5, 2), gain: number(0, 2), framing: choice(['fit', 'fill']), zoom: number(1, 2), zoomEnd: number(1, 2), focusX: number(0, 1), focusY: number(0, 1), focusXEnd: number(0, 1), focusYEnd: number(0, 1), mirror: bool, label: string(60), audioShift: number(-2, 2),
   steps: { type: 'integer', minimum: 2, maximum: 8 }, seconds: number(0.8, 30), size: number(0.05, 1), fade: number(0, 1), ...layerFields, keys: keyRows(4, 5, 40),
-  effect: free(), id: string(24), grade: { anyOf: [{ type: 'null' }, free()] }, volume: keyRows(2, 2),
+  effect: free(), preset: string(80), id: string(24), grade: { anyOf: [{ type: 'null' }, free()] }, volume: keyRows(2, 2),
   ranges: { type: 'array', minItems: 1, maxItems: 2000, items: object({ start: number(0, S), end: number(0, S) }, ['start', 'end']) }, minPiece: number(0.5, 10), smooth: bool,
   transition: choice(['cut', 'fade', 'fadeblack', 'fadewhite', 'wipeleft', 'wiperight', 'slideleft', 'slideright', 'circleopen', 'smoothleft', 'pixelize', 'radial']), transitionSeconds: number(0.1, 3),
   brightness: number(-0.3, 0.3), contrast: number(0.5, 1.5), saturation: number(0, 2), temperature: number(-1, 1), sharpen: number(0, 1), denoise: bool,
@@ -119,7 +119,7 @@ export const OPERATION_GUIDE = {
   update_overlay: '{op:"update_overlay", index, ...fields}', remove_overlay: '{op:"remove_overlay", index}',
   add_text: '{op:"add_text", start, end?, text, style?:"title"|"lower"|"big"|"note"|"callout", position?:"center"|"low"|"high"|"left-low"|"left-high"} — on-screen text in TIMELINE seconds (title cards, lower thirds); not captions',
   update_text: '{op:"update_text", index, ...fields}', remove_text: '{op:"remove_text", index}',
-  add_effect: '{op:"add_effect", effect:{type, clip?, at?, end?, amount | keys, mask?, …}, index?} — effect layer; studio_effects explains every field', update_effect: '{op:"update_effect", id, effect:{fields to change; null removes one}, index?}', remove_effect: '{op:"remove_effect", id}',
+  add_effect: '{op:"add_effect", effect:{type, clip?, at?, end?, amount | keys, mask?, …}, index?} — effect layer; for a named look use studio_effects {projectId, revision, action:"preset", preset:"golden-hour"} instead', update_effect: '{op:"update_effect", id, effect:{fields to change; null removes one}, index?}', remove_effect: '{op:"remove_effect", id}',
 };
 const titleOf = name => { const t = name.replace(/_/g, ' '); return t[0].toUpperCase() + t.slice(1); };
 const spec = (name, description, inputSchema, readOnly = false) => ({ name: `studio_${name}`, description, inputSchema,
