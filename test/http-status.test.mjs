@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 
-import { httpStatus } from '../server.mjs';
+import { DEFAULT_PORT, createStudioServer, httpStatus } from '../server.mjs';
 
 // Codes for a named thing that does not exist must map to 404.
 const NOT_FOUND = [
@@ -49,4 +50,32 @@ test('existing non-400 mappings do not change', () => {
 
 test('any other code still gives 400', () => {
   assert.equal(httpStatus('SOME_UNKNOWN_CODE'), 400);
+});
+
+test('a call without a usable name says what arrived and shows a correct call', async () => {
+  // Listens on a free port. The Host header names the default port, because the server checks it.
+  const server = createStudioServer();
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  const call = body => new Promise((resolve, reject) => {
+    const request = http.request({ host: '127.0.0.1', port: server.address().port, path: '/api/agent/call', method: 'POST', headers: { Host: `127.0.0.1:${DEFAULT_PORT}`, 'Content-Type': 'application/json' } }, async response => {
+      try { let text = ''; for await (const chunk of response) text += chunk; resolve({ status: response.statusCode, error: JSON.parse(text).error }); } catch (error) { reject(error); }
+    });
+    request.on('error', reject); request.end(JSON.stringify(body));
+  });
+  try {
+    for (const [body, received] of [
+      [{ tool: 'studio_list', arguments: {} }, 'Received: tool, arguments.'],
+      [{ name: 7 }, 'Received: name.'],
+      [{}, 'Received: no fields.'],
+    ]) {
+      const { status, error } = await call(body);
+      assert.equal(status, 400); assert.equal(error.code, 'INVALID_REQUEST');
+      assert.ok(error.message.includes(received), error.message);
+      const example = JSON.parse(error.message.match(/\{.*\}/)[0]);
+      assert.deepEqual(example, { name: 'studio_list', arguments: {} });
+    }
+    // Long or many field names do not make a long message, and values are never repeated.
+    const { error } = await call({ secret: 'do-not-repeat', ...Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`${i}-${'x'.repeat(500)}`, 1])) });
+    assert.ok(error.message.length < 600, `${error.message.length} characters`); assert.ok(!error.message.includes('do-not-repeat'));
+  } finally { await new Promise(resolve => server.close(resolve)); }
 });

@@ -209,7 +209,10 @@ async function routeApi(request, response, url) {
       if (!r.ok) throw new StudioError(payload?.error?.code || 'API_ERROR', payload?.error?.message || `Local API error ${r.status}.`);
       return payload;
     };
-    if (typeof name !== 'string') throw new StudioError('INVALID_REQUEST', 'Provide name and arguments.');
+    if (typeof name !== 'string') {
+      const fields = Object.keys(body), received = fields.slice(0, 8).map(field => field.slice(0, 40)).join(', ') + (fields.length > 8 ? ', …' : '');
+      throw new StudioError('INVALID_REQUEST', `Provide name (text) and arguments (an object). Received: ${received || 'no fields'}. Example: {"name": "studio_list", "arguments": {}}`);
+    }
     return json(response, 200, { ok: true, tool: name, result: await callAgentTool(name, args && typeof args === 'object' ? args : {}, local) });
   }
   if (method === 'GET' && pathname === '/api/agent-setup') {
