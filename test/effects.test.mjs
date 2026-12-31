@@ -137,6 +137,13 @@ test('horror: amount scales the colour and the dark corners together', () => {
   assert.deepEqual(strength(0.5), [['grade', 0.5], ['vignette', 0.3]]);
 });
 
+test('security-cam: no colour is left, and amount scales the blocks, the grey and the lines together', () => {
+  const layers = amount => E.presetEffects('security-cam', { at: 0, end: 4, ...(amount === undefined ? {} : { amount }) }), strength = amount => layers(amount).map(e => [e.type, e.amount]);
+  assert.deepEqual(strength(), [['pixelate', 0.03], ['vhs', 0.8], ['grade', 1]]);
+  assert.deepEqual(strength(0.5), [['pixelate', 0.015], ['vhs', 0.4], ['grade', 0.5]]);
+  const [r, g, b] = E.colorFunction(layers().at(-1))(0.9, 0.3, 0.1); near(r, g, 0.001); near(g, b, 0.001); // the grey comes last: the tape layer smears colour
+});
+
 test('a layer only costs time where it does something', () => {
   assert.deepEqual(activeSpans([[0, 0.5]], 0, 10), [[0, 10]]);
   assert.deepEqual(activeSpans([[0, 0], [2, 0], [2.1, 1], [2.4, 0], [6, 0], [6.1, 1], [6.4, 0]], 0, 10), [[2, 2.4], [6, 6.4]]);

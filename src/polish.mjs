@@ -132,6 +132,7 @@ export const SFX = Object.freeze({
   riser: { name: 'Riser', seconds: 1.8, graph: "aevalsrc='0.35*sin(2*PI*(180+520*t*t)*t)*pow(t/1.8,2)':d=1.8:s=48000" },
   click: { name: 'Click', seconds: 0.08, graph: "aevalsrc='0.7*sin(2*PI*2400*t)*exp(-90*t)':d=0.08:s=48000" },
   drop: { name: 'Drop', seconds: 0.9, graph: "aevalsrc='0.6*sin(2*PI*(900*exp(-4*t)+60)*t)*exp(-3*t)':d=0.9:s=48000" },
+  shutter: { name: 'Shutter', seconds: 0.2, graph: "aevalsrc='(2*random(0)-1)*(1*gte(t,0.004)*exp(-650*(t-0.004))+0.5*gte(t,0.0095)*exp(-800*(t-0.0095))+0.28*gte(t,0.017)*exp(-700*(t-0.017))+0.07*gte(t,0.034)*exp(-60*(t-0.034))+0.95*gte(t,0.098)*exp(-550*(t-0.098))+0.5*gte(t,0.104)*exp(-700*(t-0.104))+0.3*gte(t,0.113)*exp(-700*(t-0.113))+0.13*gte(t,0.126)*exp(-800*(t-0.126)))+0.35*gte(t,0.004)*exp(-260*(t-0.004))*sin(16965*(t-0.004))+0.25*gte(t,0.004)*exp(-330*(t-0.004))*sin(27018*(t-0.004))+0.35*gte(t,0.098)*exp(-230*(t-0.098))*sin(13195*(t-0.098))+0.25*gte(t,0.098)*exp(-300*(t-0.098))*sin(22619*(t-0.098))':d=0.2:s=48000,highpass=f=500,treble=g=5:f=6000,volume=0.8,alimiter=limit=0.85:level=0:attack=0.1:release=5" },
 });
 export function normalizeSfx(rows = []) {
   if (!Array.isArray(rows) || rows.length > 300) throw new Error('At most 300 sound effects.');

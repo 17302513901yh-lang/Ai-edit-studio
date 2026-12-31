@@ -14,6 +14,7 @@ const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const r4 = n => Math.round(n * 10000) / 10000, r3 = n => Math.round(n * 1000) / 1000;
 const GRID = 28;                       // samples per side of the matched picture
 const SURE = 0.72, LOST = 0.55, BACK = 0.72; // correlation: from SURE on the template may learn, under LOST the subject is gone, from BACK on it is found again anywhere
+const GLIMPSE = 4; // frames: how long a subject that comes back into view may be recognised only half
 
 /** Greyscale frames of a source range, small enough to match quickly and large enough for a plate. */
 export function decodeTrackFrames(file, start, duration, { aspect = 16 / 9, fps = 15, box = null, long = 480, tools = findFfmpegTools(), maxBytes = 220e6 } = {}) {
@@ -129,6 +130,8 @@ function follow({ frames, width: W, height: H }, box, from, step, out, until = n
       if (v > score + 0.004) { score = v; nextScale = s; }
     }
     if (nextScale !== scale) { best = search(f, best.x, best.y, nextScale, 1, 1, 0.5); score = at(f, best.x, best.y, nextScale); }
+    // Walking back, a glimpse is doubtful for a few frames only. Longer is the edge of what it was hidden behind.
+    if (until !== null && weak > GLIMPSE) return;
     // Once gone, a weak match is not enough: it would settle on some piece of background.
     if (score >= (until !== null ? 0.64 : missing >= 2 ? 0.68 : LOST)) {
       if (!missing) { vx = vx * 0.4 + (best.x - cx) * 0.6; vy = vy * 0.4 + (best.y - cy) * 0.6; } else { vx = 0; vy = 0; }

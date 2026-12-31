@@ -111,6 +111,7 @@ Start the engine (`npm start`), then:
 
 - Tool list with JSON schemas: `GET http://127.0.0.1:32146/api/agent/tools` (`?format=openai` / `openai-chat`)
 - Call: `POST /api/agent/tools/{name}` with the arguments as JSON body, header `X-Studio-Client: <agent name>`
+- The same call with one address for every tool: `POST /api/agent/call` with `{"name": "studio_list", "arguments": {}}`
 - OpenAPI 3.1 for OpenAPI loaders: `GET /api/openapi.json`
 - Live progress: `GET /api/events?projectId=…` (SSE)
 

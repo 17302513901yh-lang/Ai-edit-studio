@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/site/assets/icon.png" alt="AI Edit Studio icon" width="96" height="96"></p>
 
-# AI Edit Studio — Director 0.22
+# AI Edit Studio — Director 0.23
 <p align="center"><b>The video editor your AI agent can really use. And so can you.</b><br>73 editing tools for any agent, one timeline for people, everything on your own computer. Free, all of it.</p>
 <p align="center"><a href="https://laaielichter.github.io/Ai-edit-studio/">Website</a> · <a href="#the-app">Download the app</a> · <a href="#quick-start">Quick start</a> · <a href="docs/INTEGRATIONS.md">Connect your agent</a> · <a href="docs/WHATS-NEW.md">What's new</a> · <a href="CONTRIBUTING.md">Contribute</a> · <a href="docs/GLOSSARY.md">Glossary</a></p>
 
@@ -50,6 +50,8 @@ ai-edit-studio install      # data folder + connects Claude Code, Codex, Claude 
 ai-edit-studio serve        # opens the editor on http://127.0.0.1:32146
 ```
 
+No footage yet? [Try the studio without your own footage](docs/TRY-IT.md): make three short test clips and edit them.
+
 More ways to install are [further down](#install-and-start-windows-beta).
 
 ## Why agents do well here
@@ -75,7 +77,12 @@ More ways to install are [further down](#install-and-start-windows-beta).
 | **Privacy** | blur, pixelate or box a face or a plate that moves, bleep words |
 | **Deliver** | 16:9, 9:16, 1:1 and 4:5 up to 4K, platform rules, thumbnails and post drafts, timelines from and to Premiere, Resolve and Final Cut Pro |
 
-### New in 0.22: free, all of it
+### New in 0.23: two looks and a first try without footage
+
+- **Two new looks, `horror` and `security-cam`**, and a `shutter` sound for photo moments, by @PhysBY.
+- **[Try the studio without your own footage](docs/TRY-IT.md)** — make three short test clips and edit them.
+
+### Since 0.22: free, all of it
 
 - **No paid parts, no key, no account** — music is composed on your own computer, and nothing in the studio asks for money.
 - **Your agent can be free too** — connect a model on your own computer (Ollama, LM Studio) with

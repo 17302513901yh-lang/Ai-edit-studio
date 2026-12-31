@@ -3,6 +3,12 @@
 The highlights per version, newest first. The [README](../README.md) has the newest one, and every change is in the
 [CHANGELOG](../CHANGELOG.md).
 
+## 0.23 — two looks and a first try without footage
+
+- **Two new looks, `horror` and `security-cam`**, in the Effects tab and for agents, and a `shutter` sound.
+- **[Try the studio without your own footage](TRY-IT.md)** — make three short test clips and edit them.
+- **Clearer errors for agents** — a wrong call says what arrived and shows a correct one.
+
 ## 0.22 — free, all of it, true colours and HDR10
 
 - **No paid parts, no key, no account** — the paid online music is gone; composing on your own computer stays. Your agent can run on a

@@ -18,6 +18,11 @@ Set up every agent app at once: `node cli.mjs install` (see INSTALL.md). The ser
 the hidden daemon when needed; HTTP callers start it with `node server.mjs` or the start script.
 Send `X-Studio-Client: <your-agent-name>` on HTTP calls: the editor shows your name on every revision.
 
+## New in 0.23 — two looks and a shutter sound
+
+- `studio_effects` has the presets `horror` and `security-cam`; `amount` makes the whole look weaker. Sounds: `shutter`.
+- No footage at hand? `docs/TRY-IT.md` makes three short test clips.
+
 ## New in 0.22 — free, all of it, true colours and HDR10
 
 - `studio_music` composes on this computer or uses a file of the user; the actions `elevenlabs` and `provider` are gone. Nothing here needs a key.
